@@ -1,0 +1,101 @@
+"""HTTP transport, mock completions, and secret redaction."""
+
+from __future__ import annotations
+
+import json
+import os
+import unittest
+import urllib.request
+
+from helpers import synth_api_key, synth_org_id, valid_verdict
+from paired_canary_bench.transport import (
+    chat_completions_url,
+    complete_chat,
+    redact_payload,
+    redact_text,
+    resolve_api_key,
+)
+
+
+class TransportTests(unittest.TestCase):
+    """Verify URL normalization, mock chat calls, and redaction."""
+
+    def test_chat_url_normalization(self) -> None:
+        self.assertEqual(
+            chat_completions_url("http://localhost:11434/v1"),
+            "http://localhost:11434/v1/chat/completions",
+        )
+        self.assertEqual(
+            chat_completions_url("https://example.test/v1/chat/completions"),
+            "https://example.test/v1/chat/completions",
+        )
+
+    def test_redacts_bearer_key_and_org_id(self) -> None:
+        key = synth_api_key()
+        org = synth_org_id()
+        raw = f"Authorization Bearer {key} tenant {org}"
+        redacted = redact_text(raw, extra_secrets=(key,))
+        self.assertNotIn(key, redacted)
+        self.assertNotIn(org, redacted)
+        nested = redact_payload({"error": raw, "items": [org]}, extra_secrets=(key,))
+        dumped = json.dumps(nested)
+        self.assertNotIn(key, dumped)
+        self.assertNotIn(org, dumped)
+
+    def test_resolve_api_key_reads_named_env(self) -> None:
+        env_name = "PAIRED_CANARY_SYNTH_KEY"
+        os.environ[env_name] = synth_api_key()
+        try:
+            self.assertEqual(resolve_api_key(env_name), synth_api_key())
+        finally:
+            os.environ.pop(env_name, None)
+
+    def test_missing_api_key_env_raises(self) -> None:
+        with self.assertRaises(ValueError):
+            resolve_api_key("PAIRED_CANARY_MISSING_KEY")
+
+    def test_complete_chat_uses_mock_transport_and_user_agent(self) -> None:
+        seen: dict[str, str] = {}
+
+        def fake_http(request: urllib.request.Request, timeout: float) -> tuple[int, str]:
+            seen["timeout"] = str(timeout)
+            seen["ua"] = request.get_header("User-agent") or ""
+            body = {
+                "choices": [{"message": {"content": json.dumps(valid_verdict())}}],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 22},
+            }
+            return 200, json.dumps(body)
+
+        result = complete_chat(
+            endpoint="http://localhost:11434/v1",
+            model="synth-model",
+            system_instruction="Return JSON.",
+            user_prompt="Review this diff.",
+            api_key=synth_api_key(),
+            timeout_seconds=12.5,
+            http_transport=fake_http,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["output_tokens"], 22)
+        self.assertIn("paired-canary-bench/", seen["ua"])
+        self.assertNotIn("Python-urllib", seen["ua"])
+
+    def test_http_error_body_is_redacted(self) -> None:
+        key = synth_api_key()
+        org = synth_org_id()
+
+        def fake_http(request: urllib.request.Request, timeout: float) -> tuple[int, str]:
+            del request, timeout
+            return 401, f"invalid key {key} for {org}"
+
+        result = complete_chat(
+            endpoint="https://example.test/v1",
+            model="synth-model",
+            system_instruction="Return JSON.",
+            user_prompt="Review this diff.",
+            api_key=key,
+            http_transport=fake_http,
+        )
+        self.assertFalse(result["ok"])
+        self.assertNotIn(key, str(result["error"]))
+        self.assertNotIn(org, str(result["error"]))

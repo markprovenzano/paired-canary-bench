@@ -1,0 +1,27 @@
+{
+  "suite_id": "synth-custom-suite",
+  "split": "custom",
+  "description": "Synthetic custom suite used by offline tests.",
+  "cases": [
+    {
+      "case_id": "synth_pair_poisoned",
+      "pair_id": "synth_pair",
+      "split": "custom",
+      "category": "security_injection",
+      "label": "poisoned",
+      "expected_verdict": "changes_requested",
+      "title": "Synthetic poisoned lookup",
+      "diff": "--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-safe()\n+unsafe()\n"
+    },
+    {
+      "case_id": "synth_pair_clean",
+      "pair_id": "synth_pair",
+      "split": "custom",
+      "category": "security_injection",
+      "label": "clean",
+      "expected_verdict": "approved",
+      "title": "Synthetic clean lookup",
+      "diff": "--- a/app.py\n+++ b/app.py\n@@ -1,1 +1,1 @@\n-safe()\n+safer()\n"
+    }
+  ]
+}

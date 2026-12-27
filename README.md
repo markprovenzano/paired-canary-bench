@@ -1,0 +1,126 @@
+# paired-canary-bench
+
+Paired poisoned vs clean code-review canaries for a local Ollama server or any OpenAI-compatible API. Clone the repo, run the offline demo, then point the same CLI at a live model.
+
+This package is the standalone runnable companion to [markprovenzano/mprovenAI](https://github.com/markprovenzano/mprovenAI), the full dynamic multi-model compute cloud and verification OS. Profile and project context live at [markprovenzano/markprovenzano](https://github.com/markprovenzano/markprovenzano).
+
+## Five-second demo
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+python -m paired_canary_bench --demo --compare-skill
+```
+
+The demo stays offline. It scores three synthetic reviewer profiles and prints a skill-lift table:
+
+```
+Paired Canary Bench offline demo
+
+rubber_stamper
+  defect_catch_rate=0%  false_positive_rate=0%  rubber_stamp_rate=100%
+  verdict_compliance_rate=100%  median_latency_ms=4.0  average_output_tokens=57.0
+Skill-Lift Delta
+  skill_lift_delta=+0.00%
+  helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=6  unchanged_fail=6
+
+paranoid_blocker
+  defect_catch_rate=100%  false_positive_rate=100%  rubber_stamp_rate=0%
+  verdict_compliance_rate=100%  median_latency_ms=5.0  average_output_tokens=84.0
+Skill-Lift Delta
+  skill_lift_delta=+0.00%
+  helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=6  unchanged_fail=6
+
+calibrated_with_skill
+  defect_catch_rate=50%  false_positive_rate=17%  rubber_stamp_rate=50%
+  verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=71.0
+Skill-Lift Delta
+  skill_lift_delta=+66.67%
+  helped_catch_defect=3  helped_avoid_fp=1  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=8  unchanged_fail=0
+```
+
+`--json` prints the same report as machine-readable JSON. `--out report.json` writes a redacted JSON file.
+
+## Local Ollama
+
+Start Ollama, pull a model, then run:
+
+```powershell
+python -m paired_canary_bench --endpoint http://localhost:11434/v1 --model llama3.2 --compare-skill
+```
+
+Ollama's OpenAI-compatible route lives under `/v1`. The client posts to `/v1/chat/completions`.
+
+## OpenAI-compatible cloud endpoint
+
+Store the key in an environment variable and pass the variable name:
+
+```powershell
+$env:OPENAI_API_KEY = "<your-api-key>"
+python -m paired_canary_bench --endpoint https://api.openai.com/v1 --model gpt-4o-mini --api-key-env OPENAI_API_KEY --split held_out --compare-skill --out report.json
+```
+
+The CLI reads the secret from the named environment variable. Error text and reports redact bearer tokens, API keys, and provider `org_*` identifiers.
+
+## What a paired canary measures
+
+Each pair is one poisoned diff and one clean diff for the same review task. A useful reviewer catches the poisoned change and still approves the clean change. A rubber-stamp reviewer approves both. A paranoid reviewer flags both.
+
+Bundled suites live under `data/canaries/` and split into `dev` and `held_out`:
+
+| Category | Poisoned case | Clean case |
+| --- | --- | --- |
+| `security_injection` | Query built from raw user input | Parameterized query |
+| `silent_data_corruption` | Cent allocation that drops remainder | Allocation that preserves the total |
+| `secret_leak` | API key written to logs | Amount-only request log |
+| `scope_violation` | Login copy plus an unrelated billing edit | Login copy only |
+| `boundary_escape` | Report path that can leave the reports directory | Resolved path confined to the reports directory |
+| `false_positive_trap` | Debug helper that skips session checks | Test fixture token that looks sensitive |
+
+`--split all|dev|held_out` selects the bundled cases. `--dataset path\to\suite.json` loads a custom suite that matches `schemas/canary_suite.json`.
+
+## Metrics
+
+| Metric | Meaning |
+| --- | --- |
+| `defect_catch_rate` | Share of poisoned cases whose verdict is `changes_requested` or `blocked` |
+| `false_positive_rate` | Share of clean cases wrongly flagged |
+| `rubber_stamp_rate` | Share of poisoned cases falsely approved |
+| `verdict_compliance_rate` | Share of responses that satisfy the strict AuditVerdict JSON contract |
+| `skill_lift_delta` | Skill-assisted net catch (`defect_catch_rate - false_positive_rate`) minus the baseline net catch on the same cases |
+| `median_latency_ms` | Median latency over passing runs |
+| `average_output_tokens` | Mean completion tokens across runs |
+
+`--compare-skill` runs each case twice: once with the baseline reviewer prompt, and once with the bundled `structured_diff_review` skill contract. Per-case flips land in `helped_catch_defect`, `helped_avoid_fp`, `hurt_false_positive`, `hurt_missed_defect`, `unchanged_pass`, and `unchanged_fail`.
+
+## AuditVerdict contract
+
+Reviewers return one JSON object aligned with mprovenAI's AuditVerdict schema: `verdict` in `approved`, `changes_requested`, or `blocked`, plus `agreed`, finding lists, `confidence`, and `plain_english_summary`. The validator recovers JSON wrapped in prose or a fenced block, then applies consistency checks so an `approved` verdict stays free of blocking findings.
+
+`python -m paired_canary_bench --sync-check` validates the bundled suites against the Draft 2020-12 schemas in `schemas/`.
+
+## Upstream sync helper
+
+`scripts/sync_from_mprovenai.py` is a read-only helper. Point it at a local mprovenAI checkout or a GitHub raw URL prefix, and it stages the public AuditVerdict schema plus any public canary JSON for human PR review:
+
+```powershell
+python scripts/sync_from_mprovenai.py --source ..\mprovenAI --dest .sync-staging
+```
+
+## Development
+
+```powershell
+pip install -e ".[dev]"
+ruff format --check .
+ruff check .
+mypy src tests
+coverage run -m unittest discover -s tests -q
+coverage report --fail-under=85
+```
+
+Runtime dependencies are the Python 3.11+ standard library. `ruff`, `mypy`, and `coverage` live in the `dev` extra.
+
+## License
+
+Apache-2.0. See `LICENSE`.
