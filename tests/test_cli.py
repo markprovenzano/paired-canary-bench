@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from helpers import rejected_verdict, synth_api_key, synth_org_id, valid_verdict
 from paired_canary_bench.cli import main
-from paired_canary_bench.runner import run_live
+from paired_canary_bench.runner import TRUNCATED_COMPLIANCE_ERROR, run_live
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -87,6 +87,44 @@ class CliTests(unittest.TestCase):
             payload = json.loads(target.read_text(encoding="utf-8"))
             self.assertEqual(payload["mode"], "demo")
 
+    def test_out_creates_missing_nested_parent_directories(self) -> None:
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp) / ".sync-staging" / "dev-debug.json"
+            stdout = io.StringIO()
+            with redirect_stdout(stdout):
+                code = main(["--demo", "--out", str(target)])
+            self.assertEqual(code, 0)
+            self.assertTrue(target.is_file())
+            payload = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(payload["mode"], "demo")
+
+    def test_max_tokens_non_positive_returns_two(self) -> None:
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            zero = main(
+                [
+                    "--endpoint",
+                    "http://localhost:11434/v1",
+                    "--model",
+                    "synth-model",
+                    "--max-tokens",
+                    "0",
+                ]
+            )
+        self.assertEqual(zero, 2)
+        self.assertIn("--max-tokens must be a positive integer", stderr.getvalue())
+
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            negative = main(
+                [
+                    "--demo",
+                    "--max-tokens",
+                    "-1",
+                ]
+            )
+        self.assertEqual(negative, 2)
+
     def test_missing_mode_returns_error(self) -> None:
         stderr = io.StringIO()
         with redirect_stderr(stderr), self.assertRaises(SystemExit):
@@ -116,6 +154,92 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["metrics"]["false_positive_rate"], 0.0)
         self.assertIn("skill_lift_delta", report)
         self.assertEqual(report["runs"][0]["thinking_chars"], 0)
+        self.assertIsNone(report["runs"][0]["finish_reason"])
+
+        seen: dict[str, object] = {}
+
+        def capturing_chat(**kwargs: object) -> dict:
+            seen.update(kwargs)
+            prompt = str(kwargs.get("user_prompt") or "")
+            payload = rejected_verdict() if "unsafe()" in prompt else valid_verdict()
+            return {
+                "ok": True,
+                "output_text": json.dumps(payload),
+                "latency_ms": 15,
+                "input_tokens": 10,
+                "output_tokens": 18,
+                "finish_reason": "stop",
+                "error": None,
+            }
+
+        capped = run_live(
+            endpoint="http://localhost:11434/v1",
+            model="synth-model",
+            dataset=FIXTURES / "synth_suite.json",
+            chat_fn=capturing_chat,
+            max_tokens=128,
+        )
+        self.assertEqual(seen.get("max_tokens"), 128)
+        self.assertEqual(capped["runs"][0]["finish_reason"], "stop")
+
+        seen.clear()
+        run_live(
+            endpoint="http://localhost:11434/v1",
+            model="synth-model",
+            dataset=FIXTURES / "synth_suite.json",
+            chat_fn=capturing_chat,
+        )
+        self.assertNotIn("max_tokens", seen)
+
+    def test_live_runner_prepends_truncation_error_on_length(self) -> None:
+        truncated = json.dumps(valid_verdict())[:-1]
+
+        def truncated_chat(**kwargs: object) -> dict:
+            del kwargs
+            return {
+                "ok": True,
+                "output_text": truncated,
+                "latency_ms": 8,
+                "input_tokens": 6,
+                "output_tokens": 32,
+                "finish_reason": "length",
+                "error": None,
+            }
+
+        report = run_live(
+            endpoint="http://localhost:11434/v1",
+            model="synth-model",
+            dataset=FIXTURES / "synth_suite.json",
+            chat_fn=truncated_chat,
+        )
+        grade = report["runs"][0]["grade"]
+        self.assertEqual(report["runs"][0]["finish_reason"], "length")
+        self.assertFalse(grade["compliant"])
+        self.assertEqual(grade["compliance_errors"][0], TRUNCATED_COMPLIANCE_ERROR)
+
+        stdout = io.StringIO()
+        with (
+            patch(
+                "paired_canary_bench.cli.run_live",
+                wraps=lambda **kwargs: run_live(chat_fn=truncated_chat, **kwargs),
+            ),
+            redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "--endpoint",
+                    "http://localhost:11434/v1",
+                    "--model",
+                    "synth-model",
+                    "--dataset",
+                    str(FIXTURES / "synth_suite.json"),
+                    "--show-failures",
+                ]
+            )
+        output = stdout.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("Failure Diagnostics", output)
+        self.assertIn(TRUNCATED_COMPLIANCE_ERROR, output)
 
     def test_live_cli_compare_skill_and_show_failures(self) -> None:
         key = synth_api_key()

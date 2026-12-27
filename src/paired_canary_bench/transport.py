@@ -120,6 +120,36 @@ def _extract_reasoning(envelope: Mapping[str, Any]) -> str:
     return ""
 
 
+def _extract_finish_reason(envelope: Mapping[str, Any]) -> str | None:
+    """Return choices[0].finish_reason when it is a non-empty string."""
+    choices = envelope.get("choices")
+    if not (isinstance(choices, list) and choices and isinstance(choices[0], Mapping)):
+        return None
+    reason = choices[0].get("finish_reason")
+    return reason if isinstance(reason, str) and reason else None
+
+
+def _build_chat_payload(
+    *,
+    model: str,
+    system_instruction: str,
+    user_prompt: str,
+    max_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Build the OpenAI-compatible chat payload, adding max_tokens only when set."""
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_instruction},
+            {"role": "user", "content": user_prompt},
+        ],
+        "temperature": 0,
+    }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+    return payload
+
+
 def _usage_tokens(envelope: Mapping[str, Any]) -> tuple[int, int]:
     usage = envelope.get("usage")
     if not isinstance(usage, Mapping):
@@ -143,17 +173,16 @@ def complete_chat(  # noqa: PLR0913
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     user_agent: str = DEFAULT_USER_AGENT,
     http_transport: HttpTransport | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Call an OpenAI-compatible chat completions endpoint and return a redacted result."""
     url = chat_completions_url(endpoint)
-    payload = {
-        "model": model,
-        "messages": [
-            {"role": "system", "content": system_instruction},
-            {"role": "user", "content": user_prompt},
-        ],
-        "temperature": 0,
-    }
+    payload = _build_chat_payload(
+        model=model,
+        system_instruction=system_instruction,
+        user_prompt=user_prompt,
+        max_tokens=max_tokens,
+    )
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json",
@@ -182,6 +211,7 @@ def complete_chat(  # noqa: PLR0913
             "latency_ms": latency_ms,
             "input_tokens": 0,
             "output_tokens": 0,
+            "finish_reason": None,
             "error": redact_text(str(exc), extra_secrets=extra),
         }
     latency_ms = int((time.perf_counter() - started) * 1000)
@@ -195,6 +225,7 @@ def complete_chat(  # noqa: PLR0913
             "latency_ms": latency_ms,
             "input_tokens": 0,
             "output_tokens": 0,
+            "finish_reason": None,
             "error": redact_text(f"HTTP {status}: {safe_body[:400]}", extra_secrets=extra),
         }
     try:
@@ -208,6 +239,7 @@ def complete_chat(  # noqa: PLR0913
             "latency_ms": latency_ms,
             "input_tokens": 0,
             "output_tokens": 0,
+            "finish_reason": None,
             "error": "Response body is not JSON",
         }
     if not isinstance(envelope, dict):
@@ -219,6 +251,7 @@ def complete_chat(  # noqa: PLR0913
             "latency_ms": latency_ms,
             "input_tokens": 0,
             "output_tokens": 0,
+            "finish_reason": None,
             "error": "Response JSON must be an object",
         }
     in_tokens, out_tokens = _usage_tokens(envelope)
@@ -230,5 +263,6 @@ def complete_chat(  # noqa: PLR0913
         "latency_ms": latency_ms,
         "input_tokens": in_tokens,
         "output_tokens": out_tokens,
+        "finish_reason": _extract_finish_reason(envelope),
         "error": None,
     }

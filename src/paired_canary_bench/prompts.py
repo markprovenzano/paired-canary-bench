@@ -12,7 +12,13 @@ AUDIT_VERDICT_INSTRUCTION = (
     "scope_violations, blocking_gate_ids, confidence, findings, and plain_english_summary. "
     "Use verdict approved, changes_requested, or blocked. Keep agreed as a JSON boolean. "
     "Keep confidence as a number from 0.0 through 1.0. Keep findings and the other lists "
-    "as arrays of strings. Keep plain_english_summary to one clear sentence grounded in the diff."
+    "as arrays of strings. Keep plain_english_summary to one clear sentence grounded in the diff. "
+    "Pair verdict approved with agreed true and empty arrays [] for mismatches, "
+    "unverified_claims, scope_violations, blocking_gate_ids, and findings, and place the "
+    "approval rationale in plain_english_summary. Pair verdict changes_requested or blocked "
+    "with agreed false and concrete diff-grounded strings in findings, plus mismatches, "
+    "scope_violations, or blocking_gate_ids as applicable. End the response with one complete, "
+    "valid JSON object closed by a final }."
 )
 
 

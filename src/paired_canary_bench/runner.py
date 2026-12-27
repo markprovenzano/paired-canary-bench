@@ -14,6 +14,7 @@ from paired_canary_bench.skills import DEFAULT_SKILL_ID, load_skill
 from paired_canary_bench.transport import complete_chat, resolve_api_key
 
 ChatFn = Callable[..., dict[str, Any]]
+TRUNCATED_COMPLIANCE_ERROR = "truncated: finish_reason='length' before complete AuditVerdict JSON"
 
 
 def _thinking_chars(result: Mapping[str, Any], text: str) -> int:
@@ -36,6 +37,10 @@ def _grade_live_case(
         grade["compliant"] = False
         grade["observed_verdict"] = "unparsed"
         grade["compliance_errors"] = [str(result.get("error") or "transport failed")]
+    elif grade.get("compliant") is False and result.get("finish_reason") == "length":
+        errors = [str(item) for item in grade.get("compliance_errors") or []]
+        errors.insert(0, TRUNCATED_COMPLIANCE_ERROR)
+        grade["compliance_errors"] = errors
     return {
         "case_id": case.get("case_id"),
         "mode": mode,
@@ -44,6 +49,7 @@ def _grade_live_case(
         "input_tokens": int(result.get("input_tokens") or 0),
         "ok": bool(result.get("ok")),
         "error": result.get("error"),
+        "finish_reason": result.get("finish_reason"),
         "response_text": text,
         "thinking_chars": _thinking_chars(result, text),
         "grade": grade,
@@ -61,14 +67,17 @@ def _review_cases(
     instruction = build_system_instruction(skill=skill)
     runs: list[dict[str, Any]] = []
     for case in cases:
-        result = chat_fn(
-            endpoint=request["endpoint"],
-            model=request["model"],
-            system_instruction=instruction,
-            user_prompt=build_user_prompt(case),
-            api_key=request["api_key"],
-            timeout_seconds=request["timeout_seconds"],
-        )
+        chat_kwargs: dict[str, Any] = {
+            "endpoint": request["endpoint"],
+            "model": request["model"],
+            "system_instruction": instruction,
+            "user_prompt": build_user_prompt(case),
+            "api_key": request["api_key"],
+            "timeout_seconds": request["timeout_seconds"],
+        }
+        if request.get("max_tokens") is not None:
+            chat_kwargs["max_tokens"] = request["max_tokens"]
+        result = chat_fn(**chat_kwargs)
         runs.append(_grade_live_case(case, result, mode=mode))
     return runs
 
@@ -84,6 +93,7 @@ def run_live(  # noqa: PLR0913
     skill_id: str = DEFAULT_SKILL_ID,
     timeout_seconds: float = 60.0,
     chat_fn: ChatFn | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run bundled or custom canaries against a live OpenAI-compatible endpoint."""
     cases = load_cases(split=split, dataset=dataset)
@@ -94,6 +104,7 @@ def run_live(  # noqa: PLR0913
         "model": model,
         "api_key": api_key,
         "timeout_seconds": timeout_seconds,
+        "max_tokens": max_tokens,
     }
     baseline = _review_cases(cases, request, skill=None, chat_fn=transport)
     report: dict[str, Any] = {
