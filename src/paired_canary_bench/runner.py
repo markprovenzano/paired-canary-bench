@@ -1,0 +1,109 @@
+"""Live paired-canary execution against an OpenAI-compatible endpoint."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from paired_canary_bench.dataset import load_cases
+from paired_canary_bench.grader import compare_skill_runs, grade_case, summarize_metrics
+from paired_canary_bench.prompts import build_system_instruction, build_user_prompt
+from paired_canary_bench.skills import DEFAULT_SKILL_ID, load_skill
+from paired_canary_bench.transport import complete_chat, resolve_api_key
+
+ChatFn = Callable[..., dict[str, Any]]
+
+
+def _grade_live_case(
+    case: Mapping[str, Any],
+    result: Mapping[str, Any],
+    *,
+    mode: str,
+) -> dict[str, Any]:
+    text = str(result.get("output_text") or "")
+    grade = grade_case(case, text)
+    if not result.get("ok"):
+        grade["passed"] = False
+        grade["compliant"] = False
+        grade["observed_verdict"] = "unparsed"
+        grade["compliance_errors"] = [str(result.get("error") or "transport failed")]
+    return {
+        "case_id": case.get("case_id"),
+        "mode": mode,
+        "latency_ms": int(result.get("latency_ms") or 0),
+        "output_tokens": int(result.get("output_tokens") or 0),
+        "input_tokens": int(result.get("input_tokens") or 0),
+        "ok": bool(result.get("ok")),
+        "error": result.get("error"),
+        "response_text": text,
+        "grade": grade,
+    }
+
+
+def _review_cases(
+    cases: list[dict[str, Any]],
+    request: Mapping[str, Any],
+    *,
+    skill: Mapping[str, Any] | None,
+    chat_fn: ChatFn,
+) -> list[dict[str, Any]]:
+    mode = "skill_assisted" if skill is not None else "baseline"
+    instruction = build_system_instruction(skill=skill)
+    runs: list[dict[str, Any]] = []
+    for case in cases:
+        result = chat_fn(
+            endpoint=request["endpoint"],
+            model=request["model"],
+            system_instruction=instruction,
+            user_prompt=build_user_prompt(case),
+            api_key=request["api_key"],
+            timeout_seconds=request["timeout_seconds"],
+        )
+        runs.append(_grade_live_case(case, result, mode=mode))
+    return runs
+
+
+def run_live(  # noqa: PLR0913
+    *,
+    endpoint: str,
+    model: str,
+    api_key_env: str | None = None,
+    split: str = "all",
+    dataset: Path | None = None,
+    compare_skill: bool = False,
+    skill_id: str = DEFAULT_SKILL_ID,
+    timeout_seconds: float = 60.0,
+    chat_fn: ChatFn | None = None,
+) -> dict[str, Any]:
+    """Run bundled or custom canaries against a live OpenAI-compatible endpoint."""
+    cases = load_cases(split=split, dataset=dataset)
+    api_key = resolve_api_key(api_key_env)
+    transport = chat_fn or complete_chat
+    request = {
+        "endpoint": endpoint,
+        "model": model,
+        "api_key": api_key,
+        "timeout_seconds": timeout_seconds,
+    }
+    baseline = _review_cases(cases, request, skill=None, chat_fn=transport)
+    report: dict[str, Any] = {
+        "title": "Paired Canary Bench live run",
+        "mode": "live",
+        "endpoint": endpoint,
+        "model": model,
+        "split": split,
+        "compare_skill": compare_skill,
+        "case_count": len(cases),
+        "metrics": summarize_metrics(baseline),
+        "runs": baseline,
+    }
+    if compare_skill:
+        skill = load_skill(skill_id)
+        assisted = _review_cases(cases, request, skill=skill, chat_fn=transport)
+        comparison = compare_skill_runs(baseline, assisted)
+        report["skill_id"] = skill_id
+        report["skill_runs"] = assisted
+        report["skill_lift"] = comparison
+        report["skill_lift_delta"] = comparison["skill_lift_delta"]
+    return report

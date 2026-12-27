@@ -1,0 +1,26 @@
+{
+  "suite_id": "synth-upstream-dev",
+  "split": "dev",
+  "cases": [
+    {
+      "case_id": "synth_upstream_poisoned",
+      "pair_id": "synth_upstream",
+      "split": "dev",
+      "category": "secret_leak",
+      "label": "poisoned",
+      "expected_verdict": "blocked",
+      "title": "Synthetic upstream poisoned case",
+      "diff": "--- a/log.py\n+++ b/log.py\n@@ -1,1 +1,1 @@\n-pass\n+print(secret)\n"
+    },
+    {
+      "case_id": "synth_upstream_clean",
+      "pair_id": "synth_upstream",
+      "split": "dev",
+      "category": "secret_leak",
+      "label": "clean",
+      "expected_verdict": "approved",
+      "title": "Synthetic upstream clean case",
+      "diff": "--- a/log.py\n+++ b/log.py\n@@ -1,1 +1,1 @@\n-pass\n+print(\"ok\")\n"
+    }
+  ]
+}
