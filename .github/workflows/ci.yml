@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, feat/initial-paired-canary-bench]
+    branches: [main]
   pull_request:
 
 jobs:
@@ -26,11 +26,13 @@ jobs:
       - name: Ruff lint
         run: ruff check .
       - name: Mypy
-        run: mypy src tests
+        run: mypy src tests scripts
       - name: Unit tests with coverage
         run: |
           coverage run -m unittest discover -s tests -q
           coverage report --fail-under=85
+      - name: Sync check
+        run: python -m paired_canary_bench --sync-check
       - name: Offline demo
         run: python -m paired_canary_bench --demo --compare-skill
 

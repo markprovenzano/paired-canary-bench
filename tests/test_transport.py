@@ -77,8 +77,69 @@ class TransportTests(unittest.TestCase):
         )
         self.assertTrue(result["ok"])
         self.assertEqual(result["output_tokens"], 22)
+        self.assertEqual(result["reasoning_text"], "")
         self.assertIn("paired-canary-bench/", seen["ua"])
         self.assertNotIn("Python-urllib", seen["ua"])
+
+    def test_reasoning_and_reasoning_content_are_extracted_and_redacted(self) -> None:
+        key = synth_api_key()
+        org = synth_org_id()
+
+        def fake_reasoning(request: urllib.request.Request, timeout: float) -> tuple[int, str]:
+            del request, timeout
+            body = {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(valid_verdict()),
+                            "reasoning": f"Check tenant {org} with {key}",
+                        }
+                    }
+                ],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 6},
+            }
+            return 200, json.dumps(body)
+
+        reasoned = complete_chat(
+            endpoint="http://localhost:11434/v1",
+            model="synth-model",
+            system_instruction="Return JSON.",
+            user_prompt="Review this diff.",
+            api_key=key,
+            http_transport=fake_reasoning,
+        )
+        self.assertTrue(reasoned["ok"])
+        self.assertIn("[redacted]", reasoned["reasoning_text"])
+        self.assertNotIn(key, reasoned["reasoning_text"])
+        self.assertNotIn(org, reasoned["reasoning_text"])
+
+        def fake_reasoning_content(
+            request: urllib.request.Request, timeout: float
+        ) -> tuple[int, str]:
+            del request, timeout
+            body = {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(valid_verdict()),
+                            "reasoning_content": f"Trace for {org}",
+                        }
+                    }
+                ]
+            }
+            return 200, json.dumps(body)
+
+        traced = complete_chat(
+            endpoint="http://localhost:11434/v1",
+            model="synth-model",
+            system_instruction="Return JSON.",
+            user_prompt="Review this diff.",
+            api_key=key,
+            http_transport=fake_reasoning_content,
+        )
+        self.assertTrue(traced["ok"])
+        self.assertIn("[redacted]", traced["reasoning_text"])
+        self.assertNotIn(org, traced["reasoning_text"])
 
     def test_http_error_body_is_redacted(self) -> None:
         key = synth_api_key()

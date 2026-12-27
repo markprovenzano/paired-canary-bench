@@ -9,6 +9,7 @@ from helpers import rejected_verdict, valid_verdict
 from paired_canary_bench.schema import (
     extract_structured_verdict_json,
     parse_audit_verdict,
+    strip_thinking_blocks,
     validate_audit_verdict,
 )
 
@@ -64,3 +65,36 @@ class SchemaTests(unittest.TestCase):
 
     def test_non_object_payload_is_rejected(self) -> None:
         self.assertEqual(validate_audit_verdict(["nope"]), ["payload: expected object"])
+
+    def test_thinking_block_with_misleading_json_is_stripped(self) -> None:
+        decoy = {"verdict": "approved", "plain_english_summary": "ignore {braces}"}
+        raw = (
+            "<THINK>Considering "
+            + json.dumps(decoy)
+            + " and {not json yet}</THINK>\n"
+            + json.dumps(rejected_verdict())
+        )
+        cleaned, thinking = strip_thinking_blocks(raw)
+        self.assertIn("approved", thinking)
+        self.assertNotIn("<think>", cleaned.lower())
+        parsed, errors = parse_audit_verdict(raw)
+        self.assertEqual(errors, [])
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["verdict"], "changes_requested")
+
+    def test_unclosed_thinking_trace_fails_closed(self) -> None:
+        raw = "<think>still weighing " + json.dumps(valid_verdict())
+        parsed, errors = parse_audit_verdict(raw)
+        self.assertIsNone(parsed)
+        self.assertTrue(errors)
+
+    def test_multiple_json_objects_prefer_final_full_verdict(self) -> None:
+        first = valid_verdict()
+        second = rejected_verdict()
+        raw = json.dumps({"note": "partial"}) + "\n" + json.dumps(first) + "\n" + json.dumps(second)
+        extracted = extract_structured_verdict_json(raw)
+        self.assertIsNotNone(extracted)
+        assert extracted is not None
+        self.assertEqual(extracted["verdict"], "changes_requested")
+        self.assertEqual(extracted["plain_english_summary"], second["plain_english_summary"])

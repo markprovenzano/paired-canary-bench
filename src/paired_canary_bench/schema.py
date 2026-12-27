@@ -36,6 +36,8 @@ STRING_LIST_KEYS: tuple[str, ...] = (
     "checked_files",
 )
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+_THINK_BLOCK_RE = re.compile(r"<think>(.*?)</think>", re.IGNORECASE | re.DOTALL)
+_THINK_OPEN_RE = re.compile(r"<think>", re.IGNORECASE)
 _DISTINCT_KEYS: frozenset[str] = frozenset(
     {"plain_english_summary", "findings", "blocking_gate_ids", "scope_violations"}
 )
@@ -106,6 +108,26 @@ def validate_audit_verdict(
     return errors
 
 
+def strip_thinking_blocks(text: str) -> tuple[str, str]:
+    """Extract thinking traces and return the remaining text plus the stripped content.
+
+    Closed ``<think>...</think>`` blocks are removed first. An unclosed opening tag
+    drops the remainder of the text so a truncated mid-thought object stays unparsed.
+    """
+    thinking_parts: list[str] = []
+
+    def _capture(match: re.Match[str]) -> str:
+        thinking_parts.append(match.group(1))
+        return ""
+
+    cleaned = _THINK_BLOCK_RE.sub(_capture, text)
+    open_match = _THINK_OPEN_RE.search(cleaned)
+    if open_match is not None:
+        thinking_parts.append(cleaned[open_match.end() :])
+        cleaned = cleaned[: open_match.start()]
+    return cleaned, "".join(thinking_parts)
+
+
 def _decode_json_objects(text: str) -> list[dict[str, Any]]:
     decoder = json.JSONDecoder()
     found: list[dict[str, Any]] = []
@@ -122,20 +144,34 @@ def _decode_json_objects(text: str) -> list[dict[str, Any]]:
     return found
 
 
+def _is_full_verdict(obj: Mapping[str, Any]) -> bool:
+    return AUDIT_VERDICT_REQUIRED_KEYS.issubset(obj)
+
+
+def _select_verdict_candidate(candidates: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    full = [dict(obj) for obj in candidates if _is_full_verdict(obj)]
+    if full:
+        return full[-1]
+    for obj in candidates:
+        if "verdict" in obj or bool(set(obj) & _DISTINCT_KEYS):
+            return dict(obj)
+    return dict(candidates[0]) if candidates else None
+
+
 def extract_structured_verdict_json(raw: Any) -> dict[str, Any] | None:
     """Extract a verdict JSON object from a mapping, fenced block, or mixed prose."""
     if isinstance(raw, Mapping):
         return dict(raw)
     if not isinstance(raw, str) or not raw.strip():
         return None
+    cleaned, _thinking = strip_thinking_blocks(raw)
+    if not cleaned.strip():
+        return None
     candidates: list[dict[str, Any]] = []
-    for match in _JSON_FENCE_RE.finditer(raw):
+    for match in _JSON_FENCE_RE.finditer(cleaned):
         candidates.extend(_decode_json_objects(match.group(1)))
-    candidates.extend(_decode_json_objects(raw))
-    for obj in candidates:
-        if "verdict" in obj or bool(set(obj) & _DISTINCT_KEYS):
-            return obj
-    return candidates[0] if candidates else None
+    candidates.extend(_decode_json_objects(cleaned))
+    return _select_verdict_candidate(candidates)
 
 
 def parse_audit_verdict(raw: Any) -> tuple[dict[str, Any] | None, list[str]]:

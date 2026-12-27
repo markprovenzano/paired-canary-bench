@@ -9,10 +9,18 @@ from typing import Any
 from paired_canary_bench.dataset import load_cases
 from paired_canary_bench.grader import compare_skill_runs, grade_case, summarize_metrics
 from paired_canary_bench.prompts import build_system_instruction, build_user_prompt
+from paired_canary_bench.schema import strip_thinking_blocks
 from paired_canary_bench.skills import DEFAULT_SKILL_ID, load_skill
 from paired_canary_bench.transport import complete_chat, resolve_api_key
 
 ChatFn = Callable[..., dict[str, Any]]
+
+
+def _thinking_chars(result: Mapping[str, Any], text: str) -> int:
+    reasoning = result.get("reasoning_text")
+    reasoning_text = reasoning if isinstance(reasoning, str) else ""
+    _visible, stripped = strip_thinking_blocks(text)
+    return len(reasoning_text) + len(stripped)
 
 
 def _grade_live_case(
@@ -37,6 +45,7 @@ def _grade_live_case(
         "ok": bool(result.get("ok")),
         "error": result.get("error"),
         "response_text": text,
+        "thinking_chars": _thinking_chars(result, text),
         "grade": grade,
     }
 

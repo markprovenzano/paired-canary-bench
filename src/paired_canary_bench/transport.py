@@ -9,12 +9,19 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 from urllib.parse import urljoin
 
-from paired_canary_bench import __version__
 
-DEFAULT_USER_AGENT = f"paired-canary-bench/{__version__}"
+def _package_version() -> str:
+    try:
+        return version("paired-canary-bench")
+    except PackageNotFoundError:
+        return "0.1.0"
+
+
+DEFAULT_USER_AGENT = f"paired-canary-bench/{_package_version()}"
 DEFAULT_TIMEOUT_SECONDS = 60.0
 HTTP_OK_MIN = 200
 HTTP_OK_MAX = 299
@@ -86,15 +93,31 @@ def _default_http(request: urllib.request.Request, timeout: float) -> tuple[int,
         return int(exc.code), body
 
 
-def _extract_content(envelope: Mapping[str, Any]) -> str:
+def _choice_message(envelope: Mapping[str, Any]) -> Mapping[str, Any] | None:
     choices = envelope.get("choices")
     if not (isinstance(choices, list) and choices and isinstance(choices[0], Mapping)):
-        return ""
+        return None
     message = choices[0].get("message")
-    if not isinstance(message, Mapping):
+    return message if isinstance(message, Mapping) else None
+
+
+def _extract_content(envelope: Mapping[str, Any]) -> str:
+    message = _choice_message(envelope)
+    if message is None:
         return ""
     content = message.get("content")
     return content if isinstance(content, str) else ""
+
+
+def _extract_reasoning(envelope: Mapping[str, Any]) -> str:
+    message = _choice_message(envelope)
+    if message is None:
+        return ""
+    for key in ("reasoning", "reasoning_content"):
+        value = message.get(key)
+        if isinstance(value, str) and value.strip():
+            return value
+    return ""
 
 
 def _usage_tokens(envelope: Mapping[str, Any]) -> tuple[int, int]:
@@ -155,6 +178,7 @@ def complete_chat(  # noqa: PLR0913
             "ok": False,
             "status": 0,
             "output_text": "",
+            "reasoning_text": "",
             "latency_ms": latency_ms,
             "input_tokens": 0,
             "output_tokens": 0,
@@ -167,6 +191,7 @@ def complete_chat(  # noqa: PLR0913
             "ok": False,
             "status": status,
             "output_text": "",
+            "reasoning_text": "",
             "latency_ms": latency_ms,
             "input_tokens": 0,
             "output_tokens": 0,
@@ -179,6 +204,7 @@ def complete_chat(  # noqa: PLR0913
             "ok": False,
             "status": status,
             "output_text": "",
+            "reasoning_text": "",
             "latency_ms": latency_ms,
             "input_tokens": 0,
             "output_tokens": 0,
@@ -189,6 +215,7 @@ def complete_chat(  # noqa: PLR0913
             "ok": False,
             "status": status,
             "output_text": "",
+            "reasoning_text": "",
             "latency_ms": latency_ms,
             "input_tokens": 0,
             "output_tokens": 0,
@@ -199,6 +226,7 @@ def complete_chat(  # noqa: PLR0913
         "ok": True,
         "status": status,
         "output_text": _extract_content(envelope),
+        "reasoning_text": redact_text(_extract_reasoning(envelope), extra_secrets=extra),
         "latency_ms": latency_ms,
         "input_tokens": in_tokens,
         "output_tokens": out_tokens,
