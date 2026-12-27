@@ -62,7 +62,7 @@ Start Ollama, pull a model, then run:
 python -m paired_canary_bench --endpoint http://localhost:11434/v1 --model llama3.2 --compare-skill
 ```
 
-Ollama's OpenAI-compatible route lives under `/v1`. The client posts to `/v1/chat/completions`.
+Ollama's OpenAI-compatible route lives under `/v1`. The client posts to `/v1/chat/completions`. Thinking models can stop mid-object when the completion budget is tight; pass `--max-tokens 2048` to raise the cap, then inspect `finish_reason` on each live run in `--json` or `--out` reports.
 
 ## OpenAI-compatible cloud endpoint
 
@@ -73,7 +73,7 @@ $env:OPENAI_API_KEY = "<your-api-key>"
 python -m paired_canary_bench --endpoint https://api.openai.com/v1 --model gpt-4o-mini --api-key-env OPENAI_API_KEY --split held_out --compare-skill --out report.json
 ```
 
-The CLI reads the secret from the named environment variable. Error text and reports redact bearer tokens, API keys, and provider `org_*` identifiers.
+The CLI reads the secret from the named environment variable. Error text and reports redact bearer tokens, API keys, and provider `org_*` identifiers. `--max-tokens` sets an optional completion cap on the same chat request.
 
 ## What a paired canary measures
 

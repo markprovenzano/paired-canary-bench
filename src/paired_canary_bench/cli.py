@@ -58,6 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--timeout", type=float, default=60.0, help="HTTP timeout in seconds.")
     parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="Optional completion token cap for thinking models.",
+    )
+    parser.add_argument(
         "--skill",
         default="structured_diff_review",
         help="Skill contract identifier used with --compare-skill.",
@@ -107,6 +113,7 @@ def _emit(
     if not isinstance(redacted, dict):
         redacted = report
     if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(render_json_report(redacted), encoding="utf-8")
     if as_json:
         sys.stdout.write(render_json_report(redacted))
@@ -128,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.max_tokens is not None and args.max_tokens <= 0:
+            raise ValueError("--max-tokens must be a positive integer")
         if args.sync_check:
             report = run_sync_check()
             report["mode"] = "sync_check"
@@ -152,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
                 compare_skill=args.compare_skill,
                 skill_id=args.skill,
                 timeout_seconds=args.timeout,
+                max_tokens=args.max_tokens,
             )
             _emit(
                 report,
