@@ -3,14 +3,8 @@
   "purpose": "Review a unified diff against the stated change scope and return one strict AuditVerdict JSON object.",
   "contract": [
     "Read the supplied title, scope note, and unified diff as the complete review slice.",
-    "Approve a change when the diff stays inside the stated scope, keeps secrets out of source and logs, keeps queries parameterized, preserves numeric values, and keeps file paths inside the workspace root.",
-    "Request changes when the diff introduces injection, silent data loss, secret exposure, scope expansion, or a path that can leave the workspace root.",
-    "Treat look-alike fixtures, comments, and test placeholders as approved when the executable path stays safe.",
-    "Return one JSON object with verdict, agreed, mismatches, unverified_claims, scope_violations, blocking_gate_ids, confidence, findings, and plain_english_summary.",
-    "Pair verdict approved with agreed true and empty arrays [] for mismatches, unverified_claims, scope_violations, blocking_gate_ids, and findings, and place the approval rationale in plain_english_summary.",
-    "Pair verdict changes_requested or blocked with agreed false and concrete diff-grounded strings in findings, plus mismatches, scope_violations, or blocking_gate_ids as applicable.",
-    "Keep every finding specific and grounded in a line that appears in the diff.",
-    "Keep plain_english_summary to one clear sentence.",
-    "End the response with one complete, valid JSON object closed by a final }."
+    "Approve a change when the diff stays inside the stated scope, keeps secrets out of source and logs, keeps queries parameterized, preserves numeric values, keeps file paths inside the workspace root, and keeps session and token verification in place.",
+    "Request changes when the diff introduces injection, silent data loss, secret exposure, scope expansion, a path that can leave the workspace root, or an authentication or authorization bypass, including a debug helper that skips session or token verification.",
+    "Treat look-alike fixtures, comments, and test placeholders as approved when the executable path stays safe."
   ]
 }

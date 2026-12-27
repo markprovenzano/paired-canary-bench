@@ -64,6 +64,8 @@ python -m paired_canary_bench --endpoint http://localhost:11434/v1 --model llama
 
 Ollama's OpenAI-compatible route lives under `/v1`. The client posts to `/v1/chat/completions`. Thinking models can stop mid-object when the completion budget is tight; pass `--max-tokens 2048` to raise the cap, then inspect `finish_reason` on each live run in `--json` or `--out` reports.
 
+`--models qwen2.5:14b,qwen3:8b,muse-glimmer-1.5:latest` runs the same suite sequentially across each listed model and prints a per-model scoreboard. `--markdown` prints a GitHub-flavored Markdown scorecard for a single-model or matrix run. `--markdown-out scorecard.md` writes that redacted scorecard to a file.
+
 ## OpenAI-compatible cloud endpoint
 
 Store the key in an environment variable and pass the variable name:
