@@ -8,8 +8,9 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from helpers import rejected_verdict, synth_api_key, valid_verdict
+from helpers import rejected_verdict, synth_api_key, synth_org_id, valid_verdict
 from paired_canary_bench.cli import main
 from paired_canary_bench.runner import run_live
 
@@ -25,10 +26,39 @@ class CliTests(unittest.TestCase):
             code = main(["--demo", "--compare-skill"])
         output = stdout.getvalue()
         self.assertEqual(code, 0)
-        self.assertIn("rubber_stamper", output)
+        self.assertIn("rubber_stamper (baseline)", output)
+        self.assertIn("rubber_stamper (skill_assisted)", output)
         self.assertIn("Skill-Lift Delta", output)
         self.assertIn("helped_catch_defect", output)
         self.assertNotIn(synth_api_key(), output)
+
+    def test_demo_show_failures_lists_non_passing_cases(self) -> None:
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            code = main(["--demo", "--show-failures"])
+        output = stdout.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("Failure Diagnostics", output)
+        self.assertIn("rubber_stamped", output)
+        self.assertNotIn("none (all cases passed)", output)
+
+    def test_demo_compare_skill_show_failures_and_json_stays_json(self) -> None:
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            code = main(["--demo", "--compare-skill", "--show-failures"])
+        output = stdout.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("calibrated_with_skill (baseline)", output)
+        self.assertIn("Failure Diagnostics", output)
+        self.assertIn("flip_class=", output)
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            code = main(["--demo", "--compare-skill", "--show-failures", "--json"])
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["mode"], "demo")
+        self.assertNotIn("Failure Diagnostics", stdout.getvalue())
 
     def test_demo_json_output(self) -> None:
         stdout = io.StringIO()
@@ -85,3 +115,112 @@ class CliTests(unittest.TestCase):
         self.assertEqual(report["metrics"]["defect_catch_rate"], 1.0)
         self.assertEqual(report["metrics"]["false_positive_rate"], 0.0)
         self.assertIn("skill_lift_delta", report)
+        self.assertEqual(report["runs"][0]["thinking_chars"], 0)
+
+    def test_live_cli_compare_skill_and_show_failures(self) -> None:
+        key = synth_api_key()
+        org = synth_org_id()
+
+        def passing_chat(**kwargs: object) -> dict:
+            prompt = str(kwargs.get("user_prompt") or "")
+            payload = rejected_verdict() if "unsafe()" in prompt else valid_verdict()
+            return {
+                "ok": True,
+                "output_text": json.dumps(payload),
+                "reasoning_text": "short trace",
+                "latency_ms": 9,
+                "input_tokens": 4,
+                "output_tokens": 8,
+                "error": None,
+            }
+
+        def failing_chat(**kwargs: object) -> dict:
+            del kwargs
+            return {
+                "ok": False,
+                "output_text": "",
+                "reasoning_text": "",
+                "latency_ms": 3,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "error": f"upstream rejected {key} for {org}",
+            }
+
+        stdout = io.StringIO()
+        with (
+            patch(
+                "paired_canary_bench.cli.run_live",
+                wraps=lambda **kwargs: run_live(chat_fn=passing_chat, **kwargs),
+            ),
+            redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "--endpoint",
+                    "http://localhost:11434/v1",
+                    "--model",
+                    "synth-model",
+                    "--dataset",
+                    str(FIXTURES / "synth_suite.json"),
+                    "--compare-skill",
+                    "--show-failures",
+                ]
+            )
+        output = stdout.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("Baseline", output)
+        self.assertIn("Skill-Assisted", output)
+        self.assertIn("Skill-Lift Delta", output)
+        self.assertIn("none (all cases passed)", output)
+
+        stdout = io.StringIO()
+        with (
+            patch(
+                "paired_canary_bench.cli.run_live",
+                wraps=lambda **kwargs: run_live(chat_fn=failing_chat, **kwargs),
+            ),
+            redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "--endpoint",
+                    "http://localhost:11434/v1",
+                    "--model",
+                    "synth-model",
+                    "--dataset",
+                    str(FIXTURES / "synth_suite.json"),
+                    "--show-failures",
+                ]
+            )
+        failed = stdout.getvalue()
+        self.assertEqual(code, 0)
+        self.assertIn("Failure Diagnostics", failed)
+        self.assertIn("compliance_error", failed)
+        self.assertNotIn(key, failed)
+        self.assertNotIn(org, failed)
+
+        stdout = io.StringIO()
+        with (
+            patch(
+                "paired_canary_bench.cli.run_live",
+                wraps=lambda **kwargs: run_live(chat_fn=passing_chat, **kwargs),
+            ),
+            redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "--endpoint",
+                    "http://localhost:11434/v1",
+                    "--model",
+                    "synth-model",
+                    "--dataset",
+                    str(FIXTURES / "synth_suite.json"),
+                    "--show-failures",
+                    "--json",
+                ]
+            )
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["mode"], "live")
+        self.assertGreater(payload["runs"][0]["thinking_chars"], 0)
+        self.assertNotIn("Failure Diagnostics", stdout.getvalue())

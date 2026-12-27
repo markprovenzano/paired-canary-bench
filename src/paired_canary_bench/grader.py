@@ -2,22 +2,38 @@
 
 from __future__ import annotations
 
-import json
 import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from paired_canary_bench.reporting import (
+    FLIP_CLASSES,
+    format_failure_diagnostics,
+    format_scoreboard,
+    format_skill_lift,
+    render_json_report,
+    render_markdown_report,
+    render_text_report,
+)
 from paired_canary_bench.schema import parse_audit_verdict, verdict_is_reject
 
-FLIP_CLASSES: tuple[str, ...] = (
-    "helped_catch_defect",
-    "helped_avoid_fp",
-    "hurt_false_positive",
-    "hurt_missed_defect",
-    "unchanged_pass",
-    "unchanged_fail",
-)
+__all__ = [
+    "FLIP_CLASSES",
+    "build_case_flips",
+    "classify_pair_flip",
+    "compare_skill_runs",
+    "format_failure_diagnostics",
+    "format_scoreboard",
+    "format_skill_lift",
+    "grade_case",
+    "grade_runs",
+    "render_json_report",
+    "render_markdown_report",
+    "render_text_report",
+    "skill_lift_delta",
+    "summarize_metrics",
+]
 
 
 def _rate(numerator: int, denominator: int) -> float:
@@ -173,93 +189,3 @@ def compare_skill_runs(
         "flip_counts": {name: int(counts.get(name, 0)) for name in FLIP_CLASSES},
         "flips": flips,
     }
-
-
-def _pct(value: Any) -> str:
-    return f"{float(value):.0%}" if isinstance(value, int | float) else "-"
-
-
-def format_scoreboard(title: str, metrics: Mapping[str, Any]) -> list[str]:
-    """Render one plain-English scoreboard block."""
-    return [
-        title,
-        (
-            f"  defect_catch_rate={_pct(metrics.get('defect_catch_rate'))}  "
-            f"false_positive_rate={_pct(metrics.get('false_positive_rate'))}  "
-            f"rubber_stamp_rate={_pct(metrics.get('rubber_stamp_rate'))}"
-        ),
-        (
-            f"  verdict_compliance_rate={_pct(metrics.get('verdict_compliance_rate'))}  "
-            f"median_latency_ms={metrics.get('median_latency_ms')}  "
-            f"average_output_tokens={metrics.get('average_output_tokens')}"
-        ),
-    ]
-
-
-def format_skill_lift(comparison: Mapping[str, Any]) -> list[str]:
-    """Render the skill-lift delta and flip summary."""
-    raw_counts = comparison.get("flip_counts")
-    counts: Mapping[str, Any] = raw_counts if isinstance(raw_counts, Mapping) else {}
-    flip_bits = "  ".join(f"{name}={int(counts.get(name, 0))}" for name in FLIP_CLASSES)
-    return [
-        "Skill-Lift Delta",
-        f"  skill_lift_delta={float(comparison.get('skill_lift_delta') or 0.0):+.2%}",
-        f"  {flip_bits}",
-    ]
-
-
-def render_text_report(report: Mapping[str, Any]) -> str:
-    """Render a human-readable scoreboard from a structured report."""
-    lines = [str(report.get("title") or "Paired Canary Bench"), ""]
-    profiles = report.get("profiles")
-    if isinstance(profiles, list):
-        for profile in profiles:
-            if isinstance(profile, Mapping):
-                lines.extend(
-                    format_scoreboard(str(profile.get("profile_id")), profile.get("metrics") or {})
-                )
-                comparison = profile.get("skill_lift")
-                if isinstance(comparison, Mapping):
-                    lines.extend(format_skill_lift(comparison))
-                lines.append("")
-        return "\n".join(lines).rstrip() + "\n"
-    metrics = report.get("metrics")
-    if isinstance(metrics, Mapping):
-        lines.extend(format_scoreboard("Scoreboard", metrics))
-    comparison = report.get("skill_lift")
-    if isinstance(comparison, Mapping):
-        lines.append("")
-        lines.extend(format_skill_lift(comparison))
-    return "\n".join(lines).rstrip() + "\n"
-
-
-def render_json_report(report: Mapping[str, Any]) -> str:
-    """Serialize a report as indented JSON."""
-    return json.dumps(report, indent=2, sort_keys=True) + "\n"
-
-
-def render_markdown_report(report: Mapping[str, Any]) -> str:
-    """Render a compact markdown scoreboard."""
-    raw_metrics = report.get("metrics")
-    metrics: Mapping[str, Any] = raw_metrics if isinstance(raw_metrics, Mapping) else {}
-    lines = [
-        f"# {report.get('title') or 'Paired Canary Bench'}",
-        "",
-        "| Metric | Value |",
-        "| --- | --- |",
-    ]
-    for key in (
-        "defect_catch_rate",
-        "false_positive_rate",
-        "rubber_stamp_rate",
-        "verdict_compliance_rate",
-        "median_latency_ms",
-        "average_output_tokens",
-        "skill_lift_delta",
-    ):
-        if key in metrics or key == "skill_lift_delta" and "skill_lift_delta" in report:
-            value = (
-                report.get("skill_lift_delta") if key == "skill_lift_delta" else metrics.get(key)
-            )
-            lines.append(f"| {key} | {value} |")
-    return "\n".join(lines) + "\n"

@@ -1,5 +1,8 @@
 # paired-canary-bench
 
+[![CI](https://github.com/markprovenzano/paired-canary-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/markprovenzano/paired-canary-bench/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Paired poisoned vs clean code-review canaries for a local Ollama server or any OpenAI-compatible API. Clone the repo, run the offline demo, then point the same CLI at a live model.
 
 This package is the standalone runnable companion to [markprovenzano/mprovenAI](https://github.com/markprovenzano/mprovenAI), the full dynamic multi-model compute cloud and verification OS. Profile and project context live at [markprovenzano/markprovenzano](https://github.com/markprovenzano/markprovenzano).
@@ -13,34 +16,43 @@ pip install -e ".[dev]"
 python -m paired_canary_bench --demo --compare-skill
 ```
 
-The demo stays offline. It scores three synthetic reviewer profiles and prints a skill-lift table:
+The demo stays offline. It scores three synthetic reviewer profiles and prints Baseline and Skill-Assisted scoreboards side by side, then the skill-lift table:
 
 ```
 Paired Canary Bench offline demo
 
-rubber_stamper
+rubber_stamper (baseline)
   defect_catch_rate=0%  false_positive_rate=0%  rubber_stamp_rate=100%
   verdict_compliance_rate=100%  median_latency_ms=4.0  average_output_tokens=57.0
+rubber_stamper (skill_assisted)
+  defect_catch_rate=0%  false_positive_rate=0%  rubber_stamp_rate=100%
+  verdict_compliance_rate=100%  median_latency_ms=6.0  average_output_tokens=57.0
 Skill-Lift Delta
   skill_lift_delta=+0.00%
   helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=6  unchanged_fail=6
 
-paranoid_blocker
+paranoid_blocker (baseline)
   defect_catch_rate=100%  false_positive_rate=100%  rubber_stamp_rate=0%
   verdict_compliance_rate=100%  median_latency_ms=5.0  average_output_tokens=84.0
+paranoid_blocker (skill_assisted)
+  defect_catch_rate=100%  false_positive_rate=100%  rubber_stamp_rate=0%
+  verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=84.0
 Skill-Lift Delta
   skill_lift_delta=+0.00%
   helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=6  unchanged_fail=6
 
-calibrated_with_skill
+calibrated_with_skill (baseline)
   defect_catch_rate=50%  false_positive_rate=17%  rubber_stamp_rate=50%
   verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=71.0
+calibrated_with_skill (skill_assisted)
+  defect_catch_rate=100%  false_positive_rate=0%  rubber_stamp_rate=0%
+  verdict_compliance_rate=100%  median_latency_ms=9.0  average_output_tokens=88.75
 Skill-Lift Delta
   skill_lift_delta=+66.67%
   helped_catch_defect=3  helped_avoid_fp=1  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=8  unchanged_fail=0
 ```
 
-`--json` prints the same report as machine-readable JSON. `--out report.json` writes a redacted JSON file.
+`--json` prints the same report as machine-readable JSON. `--out report.json` writes a redacted JSON file. `--show-failures` appends a compact Failure Diagnostics section that lists non-passing cases, including compare-skill flips, and keeps `--json` stdout as valid JSON.
 
 ## Local Ollama
 
@@ -96,7 +108,7 @@ Bundled suites live under `data/canaries/` and split into `dev` and `held_out`:
 
 ## AuditVerdict contract
 
-Reviewers return one JSON object aligned with mprovenAI's AuditVerdict schema: `verdict` in `approved`, `changes_requested`, or `blocked`, plus `agreed`, finding lists, `confidence`, and `plain_english_summary`. The validator recovers JSON wrapped in prose or a fenced block, then applies consistency checks so an `approved` verdict stays free of blocking findings.
+Reviewers return one JSON object aligned with mprovenAI's AuditVerdict schema: `verdict` in `approved`, `changes_requested`, or `blocked`, plus `agreed`, finding lists, `confidence`, and `plain_english_summary`. The validator strips thinking-model traces in `<think>...</think>` blocks, recovers JSON wrapped in prose or a fenced block, then applies consistency checks so an `approved` verdict stays free of blocking findings. An unclosed `<think>` tag drops the remainder of the response so a truncated mid-thought object stays unparsed. Live runs also read optional `choices[0].message.reasoning` or `reasoning_content` text and record `thinking_chars` on each case.
 
 `python -m paired_canary_bench --sync-check` validates the bundled suites against the Draft 2020-12 schemas in `schemas/`.
 
@@ -108,15 +120,18 @@ Reviewers return one JSON object aligned with mprovenAI's AuditVerdict schema: `
 python scripts/sync_from_mprovenai.py --source ..\mprovenAI --dest .sync-staging
 ```
 
+Maintainers periodically compare this repo with upstream `markprovenzano/mprovenAI` AuditVerdict and canary contracts through human PR review. `--sync-check` also confirms that top-level `data/` and `schemas/` stay byte-identical with the packaged copies under `src/paired_canary_bench/`.
+
 ## Development
 
 ```powershell
 pip install -e ".[dev]"
 ruff format --check .
 ruff check .
-mypy src tests
+mypy src tests scripts
 coverage run -m unittest discover -s tests -q
 coverage report --fail-under=85
+python -m paired_canary_bench --sync-check
 ```
 
 Runtime dependencies are the Python 3.11+ standard library. `ruff`, `mypy`, and `coverage` live in the `dev` extra.

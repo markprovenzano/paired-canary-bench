@@ -111,13 +111,40 @@ class GraderTests(unittest.TestCase):
         self.assertEqual(comparison["flip_counts"]["helped_catch_defect"], 1)
         self.assertEqual(comparison["flip_counts"]["helped_avoid_fp"], 1)
         text = render_text_report(
-            {"title": "Test", "metrics": comparison["skill_assisted"], "skill_lift": comparison}
+            {
+                "title": "Test",
+                "metrics": comparison["baseline"],
+                "skill_lift": comparison,
+            }
         )
+        self.assertIn("Baseline", text)
+        self.assertIn("Skill-Assisted", text)
         self.assertIn("Skill-Lift Delta", text)
+        self.assertLess(text.index("Baseline"), text.index("Skill-Assisted"))
+        self.assertLess(text.index("Skill-Assisted"), text.index("Skill-Lift Delta"))
         markdown = render_markdown_report(
             {"title": "Test", "metrics": comparison["skill_assisted"], "skill_lift_delta": 0.5}
         )
         self.assertIn("defect_catch_rate", markdown)
+        compare_markdown = render_markdown_report(
+            {"title": "Test", "metrics": comparison["baseline"], "skill_lift": comparison}
+        )
+        self.assertIn("## Baseline", compare_markdown)
+        self.assertIn("## Skill-Assisted", compare_markdown)
+        demo_text = render_text_report(
+            {
+                "title": "Demo",
+                "profiles": [
+                    {
+                        "profile_id": "calibrated_with_skill",
+                        "metrics": comparison["baseline"],
+                        "skill_lift": comparison,
+                    }
+                ],
+            }
+        )
+        self.assertIn("calibrated_with_skill (baseline)", demo_text)
+        self.assertIn("calibrated_with_skill (skill_assisted)", demo_text)
         self.assertEqual(
             skill_lift_delta(
                 {"defect_catch_rate": 0.5, "false_positive_rate": 0.5},

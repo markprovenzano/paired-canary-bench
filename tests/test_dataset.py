@@ -12,9 +12,20 @@ from paired_canary_bench.dataset import (
     validate_suite,
 )
 from paired_canary_bench.jsonschema_lite import load_json
+from paired_canary_bench.paths import mirror_parity_errors
 from paired_canary_bench.skills import load_skill, render_skill_contract
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "src" / "paired_canary_bench"
+
+
+def _relative_files(root: Path) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            files[path.relative_to(root).as_posix()] = path.read_bytes()
+    return files
 
 
 class DatasetTests(unittest.TestCase):
@@ -48,3 +59,11 @@ class DatasetTests(unittest.TestCase):
         rendered = render_skill_contract(skill)
         self.assertIn("structured_diff_review", rendered)
         self.assertIn("Approve a change", rendered)
+
+    def test_root_and_package_mirrors_are_byte_identical(self) -> None:
+        for folder in ("data", "schemas"):
+            root_files = _relative_files(ROOT / folder)
+            package_files = _relative_files(PACKAGE / folder)
+            self.assertEqual(set(root_files), set(package_files))
+            self.assertEqual(root_files, package_files)
+        self.assertEqual(mirror_parity_errors(), [])

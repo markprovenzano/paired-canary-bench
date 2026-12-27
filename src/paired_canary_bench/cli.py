@@ -11,7 +11,7 @@ from paired_canary_bench.dataset import bundled_integrity_report, load_canary_sc
 from paired_canary_bench.demo import run_demo
 from paired_canary_bench.grader import render_json_report, render_text_report
 from paired_canary_bench.jsonschema_lite import load_json
-from paired_canary_bench.paths import canary_dir, schema_path
+from paired_canary_bench.paths import canary_dir, mirror_parity_errors, schema_path
 from paired_canary_bench.runner import run_live
 from paired_canary_bench.schema import load_audit_verdict_schema
 from paired_canary_bench.transport import redact_payload
@@ -47,6 +47,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", type=Path, help="Write a redacted JSON report to this path.")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
     parser.add_argument(
+        "--show-failures",
+        action="store_true",
+        help="Print compact redacted diagnostics for non-passing cases.",
+    )
+    parser.add_argument(
         "--sync-check",
         action="store_true",
         help="Validate bundled canary suites against the packaged JSON schemas.",
@@ -69,25 +74,35 @@ def run_sync_check() -> dict[str, Any]:
         payload = load_json(canary_dir() / f"{name}.json")
         suite_errors[name] = validate_suite(payload, schema=canary_schema)
     integrity = bundled_integrity_report()
+    parity_errors = mirror_parity_errors()
     schema_ok = (
         audit_schema.get("$schema") == "https://json-schema.org/draft/2020-12/schema"
         and canary_schema.get("$schema") == "https://json-schema.org/draft/2020-12/schema"
         and schema_path("audit_verdict.json").exists()
         and schema_path("canary_suite.json").exists()
     )
-    ok = schema_ok and integrity["ok"] and all(not errors for errors in suite_errors.values())
+    suites_ok = all(not errors for errors in suite_errors.values())
+    ok = schema_ok and integrity["ok"] and suites_ok and not parity_errors
     return {
         "title": "Paired Canary Bench sync check",
         "ok": ok,
         "schema_ok": schema_ok,
         "integrity": integrity,
         "suite_errors": suite_errors,
+        "mirror_parity_ok": not parity_errors,
+        "mirror_parity_errors": parity_errors,
         "audit_verdict_schema": str(schema_path("audit_verdict.json")),
         "canary_suite_schema": str(schema_path("canary_suite.json")),
     }
 
 
-def _emit(report: dict[str, Any], *, as_json: bool, out: Path | None) -> None:
+def _emit(
+    report: dict[str, Any],
+    *,
+    as_json: bool,
+    out: Path | None,
+    show_failures: bool = False,
+) -> None:
     redacted = redact_payload(report)
     if not isinstance(redacted, dict):
         redacted = report
@@ -99,15 +114,13 @@ def _emit(report: dict[str, Any], *, as_json: bool, out: Path | None) -> None:
     if report.get("mode") == "sync_check" or "suite_errors" in report:
         status = "passed" if report.get("ok") else "needs attention"
         sys.stdout.write(f"Sync check {status}.\n")
-        sys.stdout.write(render_json_report(redacted) if as_json else "")
-        if not as_json:
-            raw_integrity = report.get("integrity")
-            integrity = raw_integrity if isinstance(raw_integrity, dict) else {}
-            sys.stdout.write(
-                f"Cases: {integrity.get('case_count')}  Pairs: {integrity.get('pair_count')}\n"
-            )
+        raw_integrity = report.get("integrity")
+        integrity = raw_integrity if isinstance(raw_integrity, dict) else {}
+        sys.stdout.write(
+            f"Cases: {integrity.get('case_count')}  Pairs: {integrity.get('pair_count')}\n"
+        )
         return
-    sys.stdout.write(render_text_report(redacted))
+    sys.stdout.write(render_text_report(redacted, show_failures=show_failures))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -122,7 +135,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if report.get("ok") else 1
         if args.demo:
             report = run_demo(split=args.split, compare_skill=args.compare_skill)
-            _emit(report, as_json=args.json, out=args.out)
+            _emit(
+                report,
+                as_json=args.json,
+                out=args.out,
+                show_failures=args.show_failures,
+            )
             return 0
         if args.endpoint and args.model:
             report = run_live(
@@ -135,7 +153,12 @@ def main(argv: list[str] | None = None) -> int:
                 skill_id=args.skill,
                 timeout_seconds=args.timeout,
             )
-            _emit(report, as_json=args.json, out=args.out)
+            _emit(
+                report,
+                as_json=args.json,
+                out=args.out,
+                show_failures=args.show_failures,
+            )
             return 0
         parser.error("Choose --demo, --sync-check, or --endpoint with --model.")
     except (OSError, ValueError) as exc:
