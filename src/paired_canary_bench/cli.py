@@ -9,12 +9,34 @@ from typing import Any
 
 from paired_canary_bench.dataset import bundled_integrity_report, load_canary_schema, validate_suite
 from paired_canary_bench.demo import run_demo
-from paired_canary_bench.grader import render_json_report, render_text_report
+from paired_canary_bench.grader import (
+    render_json_report,
+    render_markdown_report,
+    render_text_report,
+)
 from paired_canary_bench.jsonschema_lite import load_json
+from paired_canary_bench.matrix import (
+    as_matrix_report,
+    render_matrix_markdown,
+    render_matrix_text,
+    run_live_matrix,
+)
 from paired_canary_bench.paths import canary_dir, mirror_parity_errors, schema_path
 from paired_canary_bench.runner import run_live
 from paired_canary_bench.schema import load_audit_verdict_schema
 from paired_canary_bench.transport import redact_payload
+
+
+def parse_model_list(raw: str) -> list[str]:
+    """Split a comma-separated model list, keeping first-seen order."""
+    models: list[str] = []
+    seen: set[str] = set()
+    for part in raw.split(","):
+        name = part.strip()
+        if name and name not in seen:
+            seen.add(name)
+            models.append(name)
+    return models
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -28,6 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--endpoint", help="OpenAI-compatible base URL, such as a local Ollama /v1."
     )
     parser.add_argument("--model", help="Model name served by the endpoint.")
+    parser.add_argument(
+        "--models",
+        help="Comma-separated model names for a sequential live matrix run.",
+    )
     parser.add_argument(
         "--api-key-env",
         help="Environment variable name that holds the API key.",
@@ -46,6 +72,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dataset", type=Path, help="Custom canary suite JSON path.")
     parser.add_argument("--out", type=Path, help="Write a redacted JSON report to this path.")
     parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
+    parser.add_argument(
+        "--markdown",
+        action="store_true",
+        help="Print a GitHub-flavored Markdown scorecard.",
+    )
+    parser.add_argument(
+        "--markdown-out",
+        type=Path,
+        help="Write a redacted Markdown scorecard to this path.",
+    )
     parser.add_argument(
         "--show-failures",
         action="store_true",
@@ -102,32 +138,92 @@ def run_sync_check() -> dict[str, Any]:
     }
 
 
+def _markdown_report(report: dict[str, Any]) -> str:
+    if report.get("mode") in {"live", "live_matrix"}:
+        return render_matrix_markdown(as_matrix_report(report))
+    return render_markdown_report(report)
+
+
+def _text_report(report: dict[str, Any], *, show_failures: bool) -> str:
+    if report.get("mode") == "live_matrix":
+        return render_matrix_text(report, show_failures=show_failures)
+    if report.get("mode") == "sync_check" or "suite_errors" in report:
+        status = "passed" if report.get("ok") else "needs attention"
+        raw_integrity = report.get("integrity")
+        integrity = raw_integrity if isinstance(raw_integrity, dict) else {}
+        return (
+            f"Sync check {status}.\n"
+            f"Cases: {integrity.get('case_count')}  Pairs: {integrity.get('pair_count')}\n"
+        )
+    return render_text_report(report, show_failures=show_failures)
+
+
 def _emit(
     report: dict[str, Any],
-    *,
-    as_json: bool,
-    out: Path | None,
-    show_failures: bool = False,
+    args: argparse.Namespace,
 ) -> None:
     redacted = redact_payload(report)
     if not isinstance(redacted, dict):
         redacted = report
-    if out is not None:
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_json_report(redacted), encoding="utf-8")
-    if as_json:
+    if args.out is not None:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(render_json_report(redacted), encoding="utf-8")
+    markdown = _markdown_report(redacted)
+    if args.markdown_out is not None:
+        args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        args.markdown_out.write_text(markdown, encoding="utf-8")
+    if args.json:
         sys.stdout.write(render_json_report(redacted))
         return
-    if report.get("mode") == "sync_check" or "suite_errors" in report:
-        status = "passed" if report.get("ok") else "needs attention"
-        sys.stdout.write(f"Sync check {status}.\n")
-        raw_integrity = report.get("integrity")
-        integrity = raw_integrity if isinstance(raw_integrity, dict) else {}
-        sys.stdout.write(
-            f"Cases: {integrity.get('case_count')}  Pairs: {integrity.get('pair_count')}\n"
-        )
+    if args.markdown:
+        sys.stdout.write(markdown)
         return
-    sys.stdout.write(render_text_report(redacted, show_failures=show_failures))
+    sys.stdout.write(_text_report(redacted, show_failures=args.show_failures))
+
+
+def _validate_flags(args: argparse.Namespace) -> list[str] | None:
+    if args.max_tokens is not None and args.max_tokens <= 0:
+        raise ValueError("--max-tokens must be a positive integer")
+    if args.json and args.markdown:
+        raise ValueError("Choose --json or --markdown")
+    if args.model and args.models:
+        raise ValueError("Choose --model or --models")
+    if args.models is None:
+        return None
+    models = parse_model_list(args.models)
+    if not models:
+        raise ValueError("--models needs at least one model name")
+    return models
+
+
+def _live_kwargs(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        "endpoint": args.endpoint,
+        "api_key_env": args.api_key_env,
+        "split": args.split,
+        "dataset": args.dataset,
+        "compare_skill": args.compare_skill,
+        "skill_id": args.skill,
+        "timeout_seconds": args.timeout,
+        "max_tokens": args.max_tokens,
+    }
+
+
+def _run_report(
+    args: argparse.Namespace, models: list[str] | None, parser: argparse.ArgumentParser
+) -> dict[str, Any]:
+    if args.sync_check:
+        report = run_sync_check()
+        report["mode"] = "sync_check"
+        return report
+    if args.demo:
+        return run_demo(split=args.split, compare_skill=args.compare_skill)
+    if args.endpoint and models:
+        return run_live_matrix(models=models, **_live_kwargs(args))
+    if args.endpoint and args.model:
+        return run_live(model=args.model, **_live_kwargs(args))
+    parser.error("Choose --demo, --sync-check, or --endpoint with --model or --models.")
+    raise AssertionError("parser.error exits")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,43 +231,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        if args.max_tokens is not None and args.max_tokens <= 0:
-            raise ValueError("--max-tokens must be a positive integer")
-        if args.sync_check:
-            report = run_sync_check()
-            report["mode"] = "sync_check"
-            _emit(report, as_json=args.json, out=args.out)
+        models = _validate_flags(args)
+        report = _run_report(args, models, parser)
+        _emit(report, args)
+        if report.get("mode") == "sync_check":
             return 0 if report.get("ok") else 1
-        if args.demo:
-            report = run_demo(split=args.split, compare_skill=args.compare_skill)
-            _emit(
-                report,
-                as_json=args.json,
-                out=args.out,
-                show_failures=args.show_failures,
-            )
-            return 0
-        if args.endpoint and args.model:
-            report = run_live(
-                endpoint=args.endpoint,
-                model=args.model,
-                api_key_env=args.api_key_env,
-                split=args.split,
-                dataset=args.dataset,
-                compare_skill=args.compare_skill,
-                skill_id=args.skill,
-                timeout_seconds=args.timeout,
-                max_tokens=args.max_tokens,
-            )
-            _emit(
-                report,
-                as_json=args.json,
-                out=args.out,
-                show_failures=args.show_failures,
-            )
-            return 0
-        parser.error("Choose --demo, --sync-check, or --endpoint with --model.")
+        return 0
     except (OSError, ValueError) as exc:
         sys.stderr.write(f"{exc}\n")
         return 2
-    return 2

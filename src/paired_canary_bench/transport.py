@@ -18,7 +18,7 @@ def _package_version() -> str:
     try:
         return version("paired-canary-bench")
     except PackageNotFoundError:
-        return "0.1.0"
+        return "0.1.1"
 
 
 DEFAULT_USER_AGENT = f"paired-canary-bench/{_package_version()}"
