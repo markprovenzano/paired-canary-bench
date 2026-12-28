@@ -319,7 +319,8 @@ class CliTests(unittest.TestCase):
         failed = stdout.getvalue()
         self.assertEqual(code, 0)
         self.assertIn("Failure Diagnostics", failed)
-        self.assertIn("compliance_error", failed)
+        self.assertIn("transport_error", failed)
+        self.assertIn("transport_error_count=", failed)
         self.assertNotIn(key, failed)
         self.assertNotIn(org, failed)
 
@@ -348,3 +349,42 @@ class CliTests(unittest.TestCase):
         self.assertEqual(payload["mode"], "live")
         self.assertGreater(payload["runs"][0]["thinking_chars"], 0)
         self.assertNotIn("Failure Diagnostics", stdout.getvalue())
+
+    def test_request_delay_ms_paces_between_live_calls(self) -> None:
+        sleeps: list[float] = []
+        calls = {"count": 0}
+
+        def fake_chat(**kwargs: object) -> dict:
+            del kwargs
+            calls["count"] += 1
+            return {
+                "ok": True,
+                "output_text": json.dumps(valid_verdict()),
+                "latency_ms": 5,
+                "input_tokens": 3,
+                "output_tokens": 4,
+                "error": None,
+            }
+
+        run_live(
+            endpoint="http://localhost:11434/v1",
+            model="synth-model",
+            dataset=FIXTURES / "synth_suite.json",
+            chat_fn=fake_chat,
+            request_delay_ms=250,
+            sleep_fn=sleeps.append,
+        )
+        self.assertEqual(calls["count"], 2)
+        self.assertEqual(sleeps, [0.25])
+
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            negative_delay = main(["--demo", "--request-delay-ms", "-1"])
+        self.assertEqual(negative_delay, 2)
+        self.assertIn("--request-delay-ms must be a non-negative integer", stderr.getvalue())
+
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            negative_retries = main(["--demo", "--max-retries", "-1"])
+        self.assertEqual(negative_retries, 2)
+        self.assertIn("--max-retries must be a non-negative integer", stderr.getvalue())
