@@ -3,7 +3,7 @@
 from paired_canary_bench.grader import grade_runs, skill_lift_delta
 from paired_canary_bench.schema import parse_audit_verdict, validate_audit_verdict
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 __all__ = [
     "__version__",

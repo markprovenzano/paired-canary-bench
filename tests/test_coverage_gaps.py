@@ -81,6 +81,7 @@ class CoverageGapTests(unittest.TestCase):
             user_prompt="Review.",
             api_key=synth_api_key(),
             http_transport=boom,
+            sleep_fn=lambda _delay: None,
         )
         self.assertFalse(timed_out["ok"])
         self.assertNotIn(synth_api_key(), str(timed_out["error"]))

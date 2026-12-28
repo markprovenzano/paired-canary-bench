@@ -253,3 +253,56 @@ class TransportTests(unittest.TestCase):
         self.assertIsInstance(capped_payload, dict)
         assert isinstance(capped_payload, dict)
         self.assertEqual(capped_payload.get("max_tokens"), 256)
+
+    def test_429_retry_after_succeeds_on_second_attempt(self) -> None:
+        calls = {"count": 0}
+        sleeps: list[float] = []
+
+        def fake_http(
+            request: urllib.request.Request, timeout: float
+        ) -> tuple[int, str, dict[str, str]]:
+            del request, timeout
+            calls["count"] += 1
+            if calls["count"] == 1:
+                return 429, "rate limited", {"Retry-After": "2"}
+            body = {
+                "choices": [{"message": {"content": json.dumps(valid_verdict())}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 5},
+            }
+            return 200, json.dumps(body), {}
+
+        result = complete_chat(
+            endpoint="https://example.test/v1",
+            model="synth-model",
+            system_instruction="Return JSON.",
+            user_prompt="Review this diff.",
+            http_transport=fake_http,
+            max_retries=2,
+            sleep_fn=sleeps.append,
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual(calls["count"], 2)
+        self.assertEqual(sleeps, [2.0])
+
+    def test_404_fails_fast_without_retries(self) -> None:
+        calls = {"count": 0}
+        sleeps: list[float] = []
+
+        def fake_http(request: urllib.request.Request, timeout: float) -> tuple[int, str]:
+            del request, timeout
+            calls["count"] += 1
+            return 404, "missing model"
+
+        result = complete_chat(
+            endpoint="https://example.test/v1",
+            model="synth-model",
+            system_instruction="Return JSON.",
+            user_prompt="Review this diff.",
+            http_transport=fake_http,
+            max_retries=2,
+            sleep_fn=sleeps.append,
+        )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["status"], 404)
+        self.assertEqual(calls["count"], 1)
+        self.assertEqual(sleeps, [])

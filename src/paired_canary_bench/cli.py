@@ -100,6 +100,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional completion token cap for thinking models.",
     )
     parser.add_argument(
+        "--request-delay-ms",
+        type=int,
+        default=0,
+        help="Optional pause in milliseconds between live HTTP requests.",
+    )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=2,
+        help="Bounded retries for HTTP 429, 5xx, and timeout errors.",
+    )
+    parser.add_argument(
         "--skill",
         default="structured_diff_review",
         help="Skill contract identifier used with --compare-skill.",
@@ -184,6 +196,10 @@ def _emit(
 def _validate_flags(args: argparse.Namespace) -> list[str] | None:
     if args.max_tokens is not None and args.max_tokens <= 0:
         raise ValueError("--max-tokens must be a positive integer")
+    if args.request_delay_ms < 0:
+        raise ValueError("--request-delay-ms must be a non-negative integer")
+    if args.max_retries < 0:
+        raise ValueError("--max-retries must be a non-negative integer")
     if args.json and args.markdown:
         raise ValueError("Choose --json or --markdown")
     if args.model and args.models:
@@ -206,6 +222,8 @@ def _live_kwargs(args: argparse.Namespace) -> dict[str, Any]:
         "skill_id": args.skill,
         "timeout_seconds": args.timeout,
         "max_tokens": args.max_tokens,
+        "request_delay_ms": args.request_delay_ms,
+        "max_retries": args.max_retries,
     }
 
 

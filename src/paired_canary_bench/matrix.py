@@ -10,7 +10,9 @@ from paired_canary_bench.reporting import (
     format_failure_diagnostics,
     format_scoreboard,
     format_skill_lift,
+    format_skill_lift_delta,
 )
+from paired_canary_bench.retry import RequestPacer
 from paired_canary_bench.runner import ChatFn, run_live
 from paired_canary_bench.transport import redact_payload, redact_text
 
@@ -24,6 +26,7 @@ _COLUMNS = [
     "Median ms",
     "Avg Tokens",
     "Skill-Lift Delta",
+    "Transport Errors",
     "Strong / Weak Categories",
 ]
 _BUCKET = [
@@ -137,8 +140,17 @@ def run_live_matrix(
         raise ValueError("--models needs at least one model name")
     rows: list[dict[str, Any]] = []
     case_count = 0
+    delay_ms = int(kwargs.get("request_delay_ms") or 0)
+    sleep_fn = kwargs.get("sleep_fn")
+    pacer = kwargs.get("pacer")
+    if not isinstance(pacer, RequestPacer):
+        pacer = RequestPacer(delay_ms, sleep_fn if callable(sleep_fn) else None)
+    live_kwargs = dict(kwargs)
+    live_kwargs["pacer"] = pacer
     for name in names:
-        live = run_live(endpoint=endpoint, model=name, dataset=dataset, chat_fn=chat_fn, **kwargs)
+        live = run_live(
+            endpoint=endpoint, model=name, dataset=dataset, chat_fn=chat_fn, **live_kwargs
+        )
         case_count = int(live.get("case_count") or 0)
         rows.append(_model_row(live))
     report = {
@@ -217,7 +229,8 @@ def _md_row(model: str, mode: str, metrics: Mapping[str, Any], lift: str, cats: 
     cells.extend(
         [str(metrics.get("median_latency_ms", "-")), str(metrics.get("average_output_tokens", "-"))]
     )
-    cells.extend([lift, cats])
+    transport = metrics.get("transport_error_count", 0)
+    cells.extend([lift, str(transport), cats])
     return "| " + " | ".join(cells) + " |"
 
 
@@ -237,7 +250,7 @@ def render_matrix_markdown(report: Mapping[str, Any]) -> str:
         lift = "-"
         modes: tuple[tuple[str, bool], ...] = (("baseline", False),)
         if skill_lift is not None:
-            lift = f"{float(skill_lift.get('skill_lift_delta') or 0.0):+.2%}"
+            lift = format_skill_lift_delta(skill_lift)
             modes = (("baseline", False), ("skill_assisted", True))
         for mode, skill in modes:
             source = skill_lift.get(mode) if skill_lift is not None else row.get("metrics")

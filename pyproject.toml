@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "paired-canary-bench"
-version = "0.1.1"
+version = "0.1.2"
 description = "Paired poisoned vs clean code-review canaries for local Ollama and OpenAI-compatible endpoints."
 readme = "README.md"
 license = "Apache-2.0"

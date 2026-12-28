@@ -24,9 +24,11 @@ Paired Canary Bench offline demo
 rubber_stamper (baseline)
   defect_catch_rate=0%  false_positive_rate=0%  rubber_stamp_rate=100%
   verdict_compliance_rate=100%  median_latency_ms=4.0  average_output_tokens=57.0
+  transport_error_count=0  transport_error_rate=0%
 rubber_stamper (skill_assisted)
   defect_catch_rate=0%  false_positive_rate=0%  rubber_stamp_rate=100%
   verdict_compliance_rate=100%  median_latency_ms=6.0  average_output_tokens=57.0
+  transport_error_count=0  transport_error_rate=0%
 Skill-Lift Delta
   skill_lift_delta=+0.00%
   helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=6  unchanged_fail=6
@@ -34,9 +36,11 @@ Skill-Lift Delta
 paranoid_blocker (baseline)
   defect_catch_rate=100%  false_positive_rate=100%  rubber_stamp_rate=0%
   verdict_compliance_rate=100%  median_latency_ms=5.0  average_output_tokens=84.0
+  transport_error_count=0  transport_error_rate=0%
 paranoid_blocker (skill_assisted)
   defect_catch_rate=100%  false_positive_rate=100%  rubber_stamp_rate=0%
   verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=84.0
+  transport_error_count=0  transport_error_rate=0%
 Skill-Lift Delta
   skill_lift_delta=+0.00%
   helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=6  unchanged_fail=6
@@ -44,9 +48,11 @@ Skill-Lift Delta
 calibrated_with_skill (baseline)
   defect_catch_rate=50%  false_positive_rate=17%  rubber_stamp_rate=50%
   verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=71.0
+  transport_error_count=0  transport_error_rate=0%
 calibrated_with_skill (skill_assisted)
   defect_catch_rate=100%  false_positive_rate=0%  rubber_stamp_rate=0%
   verdict_compliance_rate=100%  median_latency_ms=9.0  average_output_tokens=88.75
+  transport_error_count=0  transport_error_rate=0%
 Skill-Lift Delta
   skill_lift_delta=+66.67%
   helped_catch_defect=3  helped_avoid_fp=1  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=8  unchanged_fail=0
@@ -77,6 +83,10 @@ python -m paired_canary_bench --endpoint https://api.openai.com/v1 --model gpt-4
 
 The CLI reads the secret from the named environment variable. Error text and reports redact bearer tokens, API keys, and provider `org_*` identifiers. `--max-tokens` sets an optional completion cap on the same chat request.
 
+Free-tier cloud APIs often enforce requests-per-minute and tokens-per-minute caps. `--request-delay-ms 250` inserts a fixed pause between live HTTP requests so a sequential suite stays under those limits. `--max-retries 2` retries only HTTP 429, 5xx, and timeout failures. A numeric `Retry-After` header sets the wait, clamped to 30 seconds; otherwise the client uses bounded exponential backoff. HTTP 400, 401, 403, and 404 fail on the first response.
+
+A case that dies on HTTP, network, or timeout never produced a model verdict. Those failures increment `transport_error_count` on the scoreboard and stay out of rubber-stamp and skill-lift math. When either the baseline or skill-assisted pass records a transport error, the comparison is marked degraded: `comparison_valid=false` and `skill_lift_delta` prints as `n/a (transport errors)` in terminal, JSON, and Markdown output.
+
 ## What a paired canary measures
 
 Each pair is one poisoned diff and one clean diff for the same review task. A useful reviewer catches the poisoned change and still approves the clean change. A rubber-stamp reviewer approves both. A paranoid reviewer flags both.
@@ -103,10 +113,12 @@ Bundled suites live under `data/canaries/` and split into `dev` and `held_out`:
 | `rubber_stamp_rate` | Share of poisoned cases falsely approved |
 | `verdict_compliance_rate` | Share of responses that satisfy the strict AuditVerdict JSON contract |
 | `skill_lift_delta` | Skill-assisted net catch (`defect_catch_rate - false_positive_rate`) minus the baseline net catch on the same cases |
+| `transport_error_count` | Cases that failed because the HTTP call, network, or timeout never returned a model response |
+| `transport_error_rate` | Share of cases that ended as transport errors |
 | `median_latency_ms` | Median latency over passing runs |
 | `average_output_tokens` | Mean completion tokens across runs |
 
-`--compare-skill` runs each case twice: once with the baseline reviewer prompt, and once with the bundled `structured_diff_review` skill contract. Per-case flips land in `helped_catch_defect`, `helped_avoid_fp`, `hurt_false_positive`, `hurt_missed_defect`, `unchanged_pass`, and `unchanged_fail`.
+`--compare-skill` runs each case twice: once with the baseline reviewer prompt, and once with the bundled `structured_diff_review` skill contract. Per-case flips land in `helped_catch_defect`, `helped_avoid_fp`, `hurt_false_positive`, `hurt_missed_defect`, `unchanged_pass`, and `unchanged_fail`. Transport errors stay visible on the scoreboard and do not rewrite those skill-lift numbers.
 
 ## AuditVerdict contract
 
