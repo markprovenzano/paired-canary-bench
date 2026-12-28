@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 import urllib.error
+from email.message import Message
 
 from paired_canary_bench.retry import (
     RequestPacer,
@@ -31,11 +32,12 @@ class RetryHelperTests(unittest.TestCase):
         self.assertTrue(is_retryable_exception(TimeoutError("slow")))
         self.assertTrue(is_retryable_exception(ConnectionError("down")))
         self.assertFalse(is_retryable_exception(ValueError("bad payload")))
+        headers = Message()
         http_404 = urllib.error.HTTPError(
-            "https://example.test/v1", 404, "missing", hdrs=None, fp=None
+            "https://example.test/v1", 404, "missing", hdrs=headers, fp=None
         )
         http_429 = urllib.error.HTTPError(
-            "https://example.test/v1", 429, "slow down", hdrs=None, fp=None
+            "https://example.test/v1", 429, "slow down", hdrs=headers, fp=None
         )
         self.assertFalse(is_retryable_exception(http_404))
         self.assertTrue(is_retryable_exception(http_429))
