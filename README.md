@@ -1,5 +1,7 @@
 # paired-canary-bench
 
+> 🎧 **Prefer to listen?** Hear the 4-minute breakdown on the [mprovenAI Listening Room](https://markprovenzano.github.io/markprovenzano/#audio-paired-canary-bench).
+
 [![CI](https://github.com/markprovenzano/paired-canary-bench/actions/workflows/ci.yml/badge.svg)](https://github.com/markprovenzano/paired-canary-bench/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
