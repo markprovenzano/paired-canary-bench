@@ -217,7 +217,7 @@ def _order_bias_pass(  # noqa: PLR0913
 ) -> dict[str, Any]:
     swapped_cases = swapped_presentation_cases(cases)
     swapped_request = dict(request)
-    swapped_request["reverse_diff"] = True
+    swapped_request["reverse_diff"] = False
     skill = load_skill(skill_id) if skill_id else None
     swapped_runs = _review_cases(
         swapped_cases, swapped_request, skill=skill, chat_fn=chat_fn, pacer=pacer

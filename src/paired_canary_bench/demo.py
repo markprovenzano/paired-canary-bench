@@ -171,7 +171,6 @@ def run_demo(
     }
     if check_order_bias:
         report["check_order_bias"] = True
-        report["order_bias"] = profiles[0].get("order_bias")
     return report
 
 
