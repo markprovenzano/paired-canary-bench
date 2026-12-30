@@ -189,3 +189,90 @@ def format_failure_diagnostics(report: Mapping[str, Any]) -> list[str]:
     else:
         lines.append("  none (all cases passed)")
     return lines
+
+
+_REGRESSION_FLIPS = frozenset({"hurt_false_positive", "hurt_missed_defect"})
+
+
+def _matrix_rows(report: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    if report.get("mode") == "live_matrix":
+        models = report.get("models")
+        return (
+            [row for row in models if isinstance(row, Mapping)] if isinstance(models, list) else []
+        )
+    if report.get("mode") == "demo":
+        profiles = report.get("profiles")
+        rows: list[Mapping[str, Any]] = []
+        if isinstance(profiles, list):
+            for profile in profiles:
+                if isinstance(profile, Mapping):
+                    rows.append(
+                        {
+                            "model": profile.get("profile_id"),
+                            "runs": profile.get("runs"),
+                            "skill_lift": profile.get("skill_lift"),
+                            "skill_runs": profile.get("skill_runs"),
+                        }
+                    )
+        return rows
+    return [
+        {
+            "model": report.get("model") or "run",
+            "runs": report.get("runs"),
+            "skill_lift": report.get("skill_lift"),
+            "skill_runs": report.get("skill_runs"),
+        }
+    ]
+
+
+def _note_regression(
+    tallies: dict[str, dict[str, Any]],
+    *,
+    case_id: str,
+    model: str,
+) -> None:
+    bucket = tallies.setdefault(case_id, {"case_id": case_id, "regression_count": 0, "models": []})
+    bucket["regression_count"] = int(bucket["regression_count"]) + 1
+    models = bucket["models"]
+    if isinstance(models, list) and model not in models:
+        models.append(model)
+
+
+def top_cross_model_regressions(
+    report: Mapping[str, Any], *, limit: int = 5
+) -> list[dict[str, Any]]:
+    """Rank cases that regress across models, preferring skill-lift hurt flips."""
+    tallies: dict[str, dict[str, Any]] = {}
+    for row in _matrix_rows(report):
+        model = str(row.get("model") or "model")
+        comparison = row.get("skill_lift")
+        if isinstance(comparison, Mapping):
+            for flip in comparison.get("flips") or []:
+                if isinstance(flip, Mapping) and str(flip.get("flip_class")) in _REGRESSION_FLIPS:
+                    _note_regression(tallies, case_id=str(flip.get("case_id")), model=model)
+            continue
+        for run in row.get("runs") or []:
+            grade = run.get("grade") if isinstance(run, Mapping) else None
+            if isinstance(grade, Mapping) and not bool(grade.get("passed")):
+                _note_regression(tallies, case_id=str(run.get("case_id")), model=model)
+    ranked = sorted(
+        tallies.values(),
+        key=lambda item: (-int(item["regression_count"]), str(item["case_id"])),
+    )
+    return ranked[: max(0, limit)]
+
+
+def format_cross_model_regressions(report: Mapping[str, Any]) -> list[str]:
+    """Render the top cross-model case regressions."""
+    lines = ["Cross-Model Case Regressions"]
+    rows = top_cross_model_regressions(report)
+    if not rows:
+        lines.append("  none")
+        return lines
+    for item in rows:
+        models = ", ".join(str(name) for name in item.get("models") or [])
+        lines.append(
+            f"  case_id={item.get('case_id')}  regression_count={item.get('regression_count')}  "
+            f"models={models}"
+        )
+    return lines

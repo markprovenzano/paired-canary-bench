@@ -9,6 +9,7 @@ from typing import Any
 
 from paired_canary_bench.dataset import bundled_integrity_report, load_canary_schema, validate_suite
 from paired_canary_bench.demo import run_demo
+from paired_canary_bench.dossier import write_dossier_files
 from paired_canary_bench.grader import (
     render_json_report,
     render_markdown_report,
@@ -24,6 +25,7 @@ from paired_canary_bench.matrix import (
 from paired_canary_bench.paths import canary_dir, mirror_parity_errors, schema_path
 from paired_canary_bench.runner import run_live
 from paired_canary_bench.schema import load_audit_verdict_schema
+from paired_canary_bench.skills import DEFAULT_SKILL_ID, load_skill
 from paired_canary_bench.transport import redact_payload
 
 
@@ -113,8 +115,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--skill",
-        default="structured_diff_review",
-        help="Skill contract identifier used with --compare-skill.",
+        default=DEFAULT_SKILL_ID,
+        help=(
+            "Skill contract identifier used with --compare-skill. "
+            "Comma-separated names run a head-to-head skill matrix."
+        ),
+    )
+    parser.add_argument(
+        "--check-order-bias",
+        action="store_true",
+        help="Re-run cases in swapped presentation order and report order_flip_rate.",
+    )
+    parser.add_argument(
+        "--export-dossier",
+        type=Path,
+        help="Write a sanitized Markdown dossier to this path.",
+    )
+    parser.add_argument(
+        "--dossier-json",
+        type=Path,
+        help="Write a sanitized companion JSON dossier to this path.",
     )
     return parser
 
@@ -184,6 +204,12 @@ def _emit(
     if args.markdown_out is not None:
         args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
         args.markdown_out.write_text(markdown, encoding="utf-8")
+    if args.export_dossier is not None or args.dossier_json is not None:
+        write_dossier_files(
+            redacted,
+            markdown_path=args.export_dossier,
+            json_path=args.dossier_json,
+        )
     if args.json:
         sys.stdout.write(render_json_report(redacted))
         return
@@ -204,6 +230,13 @@ def _validate_flags(args: argparse.Namespace) -> list[str] | None:
         raise ValueError("Choose --json or --markdown")
     if args.model and args.models:
         raise ValueError("Choose --model or --models")
+    skill_ids = parse_model_list(args.skill)
+    if not skill_ids:
+        raise ValueError("--skill needs at least one skill name")
+    for skill_id in skill_ids:
+        load_skill(skill_id)
+    args.skill_ids = skill_ids
+    args.skill = skill_ids[0]
     if args.models is None:
         return None
     models = parse_model_list(args.models)
@@ -220,10 +253,12 @@ def _live_kwargs(args: argparse.Namespace) -> dict[str, Any]:
         "dataset": args.dataset,
         "compare_skill": args.compare_skill,
         "skill_id": args.skill,
+        "skill_ids": getattr(args, "skill_ids", [args.skill]),
         "timeout_seconds": args.timeout,
         "max_tokens": args.max_tokens,
         "request_delay_ms": args.request_delay_ms,
         "max_retries": args.max_retries,
+        "check_order_bias": args.check_order_bias,
     }
 
 
@@ -235,7 +270,13 @@ def _run_report(
         report["mode"] = "sync_check"
         return report
     if args.demo:
-        return run_demo(split=args.split, compare_skill=args.compare_skill)
+        return run_demo(
+            split=args.split,
+            compare_skill=args.compare_skill,
+            check_order_bias=args.check_order_bias,
+            skill_id=args.skill,
+            skill_ids=getattr(args, "skill_ids", [args.skill]),
+        )
     if args.endpoint and models:
         return run_live_matrix(models=models, **_live_kwargs(args))
     if args.endpoint and args.model:

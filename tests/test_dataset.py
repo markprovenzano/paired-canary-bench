@@ -31,17 +31,18 @@ def _relative_files(root: Path) -> dict[str, bytes]:
 class DatasetTests(unittest.TestCase):
     """Verify bundled splits, pair balance, and custom dataset loading."""
 
-    def test_bundled_suites_have_six_balanced_pairs(self) -> None:
+    def test_bundled_suites_have_nine_balanced_pairs(self) -> None:
         report = bundled_integrity_report()
         self.assertTrue(report["ok"])
-        self.assertEqual(report["case_count"], 12)
-        self.assertEqual(report["pair_count"], 6)
+        self.assertEqual(report["case_count"], 18)
+        self.assertEqual(report["pair_count"], 9)
         self.assertEqual(report["missing_categories"], [])
+        self.assertEqual(report["leakage_errors"], [])
 
     def test_split_filters(self) -> None:
-        self.assertEqual(len(load_bundled_cases("dev")), 6)
-        self.assertEqual(len(load_bundled_cases("held_out")), 6)
-        self.assertEqual(len(load_bundled_cases("all")), 12)
+        self.assertEqual(len(load_bundled_cases("dev")), 10)
+        self.assertEqual(len(load_bundled_cases("held_out")), 8)
+        self.assertEqual(len(load_bundled_cases("all")), 18)
 
     def test_custom_dataset_loads(self) -> None:
         cases = load_cases(dataset=FIXTURES / "synth_suite.json")

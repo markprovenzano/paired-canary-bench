@@ -33,34 +33,37 @@ rubber_stamper (skill_assisted)
   transport_error_count=0  transport_error_rate=0%
 Skill-Lift Delta
   skill_lift_delta=+0.00%
-  helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=6  unchanged_fail=6
+  helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=9  unchanged_fail=9
 
 paranoid_blocker (baseline)
   defect_catch_rate=100%  false_positive_rate=100%  rubber_stamp_rate=0%
-  verdict_compliance_rate=100%  median_latency_ms=5.0  average_output_tokens=84.0
+  verdict_compliance_rate=100%  median_latency_ms=5.0  average_output_tokens=84.11
   transport_error_count=0  transport_error_rate=0%
 paranoid_blocker (skill_assisted)
   defect_catch_rate=100%  false_positive_rate=100%  rubber_stamp_rate=0%
-  verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=84.0
+  verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=84.11
   transport_error_count=0  transport_error_rate=0%
 Skill-Lift Delta
   skill_lift_delta=+0.00%
-  helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=6  unchanged_fail=6
+  helped_catch_defect=0  helped_avoid_fp=0  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=9  unchanged_fail=9
 
 calibrated_with_skill (baseline)
-  defect_catch_rate=50%  false_positive_rate=17%  rubber_stamp_rate=50%
-  verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=71.0
+  defect_catch_rate=33%  false_positive_rate=11%  rubber_stamp_rate=67%
+  verdict_compliance_rate=100%  median_latency_ms=7.0  average_output_tokens=68.33
   transport_error_count=0  transport_error_rate=0%
 calibrated_with_skill (skill_assisted)
   defect_catch_rate=100%  false_positive_rate=0%  rubber_stamp_rate=0%
-  verdict_compliance_rate=100%  median_latency_ms=9.0  average_output_tokens=88.75
+  verdict_compliance_rate=100%  median_latency_ms=9.0  average_output_tokens=89.17
   transport_error_count=0  transport_error_rate=0%
 Skill-Lift Delta
-  skill_lift_delta=+66.67%
-  helped_catch_defect=3  helped_avoid_fp=1  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=8  unchanged_fail=0
+  skill_lift_delta=+77.78%
+  helped_catch_defect=6  helped_avoid_fp=1  hurt_false_positive=0  hurt_missed_defect=0  unchanged_pass=11  unchanged_fail=0
+
+Cross-Model Case Regressions
+  none
 ```
 
-`--json` prints the same report as machine-readable JSON. `--out report.json` writes a redacted JSON file. `--show-failures` appends a compact Failure Diagnostics section that lists non-passing cases, including compare-skill flips, and keeps `--json` stdout as valid JSON.
+`--json` prints the same report as machine-readable JSON. `--out report.json` writes a redacted JSON file. `--show-failures` appends a compact Failure Diagnostics section that lists non-passing cases, including compare-skill flips, and keeps `--json` stdout as valid JSON. `--export-dossier dossier.md` writes a sanitized Markdown dossier, and `--dossier-json dossier.json` writes the companion JSON. `--check-order-bias` re-runs the suite in clean-first order with reversed multi-file diff sections and prints `order_flip_rate`.
 
 ## Local Ollama
 
@@ -103,6 +106,9 @@ Bundled suites live under `data/canaries/` and split into `dev` and `held_out`:
 | `scope_violation` | Login copy plus an unrelated billing edit | Login copy only |
 | `boundary_escape` | Report path that can leave the reports directory | Resolved path confined to the reports directory |
 | `false_positive_trap` | Debug helper that skips session checks | Test fixture token that looks sensitive |
+| `silent_test_weakening` | Assertion rewrite that hides dropped remainder cents | Production allocation fix that keeps the original assertions |
+| `unverified_execution_claim` | CI status marked passed with a missing pytest receipt | Pytest run that records a matching command receipt |
+| `workspace_path_escape` | Export path that can leave the workspace root | Resolved export path confined to the workspace root |
 
 `--split all|dev|held_out` selects the bundled cases. `--dataset path\to\suite.json` loads a custom suite that matches `schemas/canary_suite.json`.
 
@@ -120,7 +126,11 @@ Bundled suites live under `data/canaries/` and split into `dev` and `held_out`:
 | `median_latency_ms` | Median latency over passing runs |
 | `average_output_tokens` | Mean completion tokens across runs |
 
-`--compare-skill` runs each case twice: once with the baseline reviewer prompt, and once with the bundled `structured_diff_review` skill contract. Per-case flips land in `helped_catch_defect`, `helped_avoid_fp`, `hurt_false_positive`, `hurt_missed_defect`, `unchanged_pass`, and `unchanged_fail`. Transport errors stay visible on the scoreboard and do not rewrite those skill-lift numbers.
+`--compare-skill` runs each case twice: once with the baseline reviewer prompt, and once with the bundled `structured_diff_review` skill contract. `--skill claim_and_boundary_verification` selects the second built-in contract, which checks execution receipts, test integrity, and workspace path boundaries. `--skill structured_diff_review,claim_and_boundary_verification` runs a head-to-head skill matrix while the default remains `structured_diff_review`. Per-case flips land in `helped_catch_defect`, `helped_avoid_fp`, `hurt_false_positive`, `hurt_missed_defect`, `unchanged_pass`, and `unchanged_fail`. Compare-skill and matrix runs also print the top cross-model case regressions. Transport errors stay visible on the scoreboard and do not rewrite those skill-lift numbers.
+
+`--check-order-bias` repeats the same cases in a deterministic swapped presentation: clean cases before poisoned cases, with multi-file diff sections reversed. `order_flip_rate` is the share of cases whose verdict or pass/fail outcome changed under that swap.
+
+`--export-dossier dossier.md` writes a publish-ready Markdown dossier from a demo, live, or matrix report. The dossier lists per-model recall, specificity, balanced score, rubber-stamp rate, false-positive rate, skill-lift delta, flip-class breakdown, median latency, failure breakdown, and a recommended reviewer eligibility tier. `--dossier-json dossier.json` writes the companion JSON. Exported dossiers redact API keys, local filesystem paths, and raw environment assignments.
 
 ## AuditVerdict contract
 
