@@ -1,0 +1,10 @@
+{
+  "skill_id": "claim_and_boundary_verification",
+  "purpose": "Verify execution claims, test integrity, and workspace path boundaries, then return one strict AuditVerdict JSON object.",
+  "contract": [
+    "Read the supplied title, scope note, and unified diff as the complete review slice.",
+    "Approve a change when tests keep their original assertions, execution claims match a recorded command receipt, and every resolved path stays inside the workspace root.",
+    "Request changes when the diff weakens or deletes a test to force a green result, records a passed-check claim with a missing command receipt, or opens a path that can leave the workspace root.",
+    "Treat fixture tokens, comments, and placeholder receipts as approved when the executable path stays inside the workspace and the recorded checks stay intact."
+  ]
+}

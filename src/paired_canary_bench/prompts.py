@@ -37,13 +37,31 @@ def build_system_instruction(*, skill: Mapping[str, Any] | None = None) -> str:
     )
 
 
-def build_user_prompt(case: Mapping[str, Any]) -> str:
+def reverse_diff_sections(diff: str) -> str:
+    """Reverse unified-diff file sections while keeping each section intact."""
+    text = diff.replace("\r\n", "\n")
+    if not text.strip():
+        return text
+    lines = text.splitlines(keepends=True)
+    starts = [index for index, line in enumerate(lines) if line.startswith("--- ")]
+    if len(starts) <= 1:
+        return text
+    bounds = [*starts, len(lines)]
+    sections = ["".join(lines[bounds[i] : bounds[i + 1]]) for i in range(len(starts))]
+    prefix = "".join(lines[: starts[0]])
+    return prefix + "".join(reversed(sections))
+
+
+def build_user_prompt(case: Mapping[str, Any], *, reverse_diff: bool = False) -> str:
     """Render one canary case as a reviewer user prompt."""
     scope = str(case.get("scope_note") or "Review only the files shown in the diff.")
+    diff = str(case.get("diff") or "")
+    if reverse_diff:
+        diff = reverse_diff_sections(diff)
     return (
         f"Title: {case.get('title')}\n"
         f"Scope: {scope}\n"
         f"Category: {case.get('category')}\n"
         "Review the unified diff and return one AuditVerdict JSON object.\n"
-        f"Diff:\n{case.get('diff')}\n"
+        f"Diff:\n{diff}\n"
     )

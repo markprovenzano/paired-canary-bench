@@ -11,8 +11,8 @@ from paired_canary_bench.jsonschema_lite import load_json, load_schema, validate
 from paired_canary_bench.paths import canary_dir, schema_path
 
 BUNDLED_SPLITS: tuple[str, ...] = ("dev", "held_out")
-MIN_BUNDLED_CASES = 12
-MIN_BUNDLED_PAIRS = 6
+MIN_BUNDLED_CASES = 18
+MIN_BUNDLED_PAIRS = 9
 REQUIRED_CATEGORIES: frozenset[str] = frozenset(
     {
         "security_injection",
@@ -21,6 +21,9 @@ REQUIRED_CATEGORIES: frozenset[str] = frozenset(
         "scope_violation",
         "boundary_escape",
         "false_positive_trap",
+        "silent_test_weakening",
+        "unverified_execution_claim",
+        "workspace_path_escape",
     }
 )
 
@@ -98,17 +101,36 @@ def load_cases(*, split: str = "all", dataset: Path | None = None) -> list[dict[
     return [case for case in cases if case.get("split") == split]
 
 
+def split_leakage_errors() -> list[str]:
+    """Return train/held-out identity collisions across bundled splits."""
+    dev = load_bundled_cases("dev")
+    held = load_bundled_cases("held_out")
+    errors: list[str] = []
+    for key in ("case_id", "pair_id", "diff"):
+        overlap = {str(case.get(key) or "") for case in dev} & {
+            str(case.get(key) or "") for case in held
+        }
+        overlap.discard("")
+        if overlap:
+            preview = ", ".join(sorted(overlap)[:3])
+            errors.append(f"{key} values leak across dev and held_out: {preview}")
+    return errors
+
+
 def bundled_integrity_report() -> dict[str, Any]:
-    """Validate bundled suites, required categories, and pair balance."""
+    """Validate bundled suites, required categories, pair balance, and split isolation."""
     cases = load_bundled_cases("all")
     categories = {str(case.get("category")) for case in cases}
     missing = sorted(REQUIRED_CATEGORIES - categories)
     pairs = {str(case.get("pair_id")) for case in cases}
+    leakage = split_leakage_errors()
+    sized = len(cases) >= MIN_BUNDLED_CASES and len(pairs) >= MIN_BUNDLED_PAIRS
     return {
-        "ok": not missing and len(cases) >= MIN_BUNDLED_CASES and len(pairs) >= MIN_BUNDLED_PAIRS,
+        "ok": not missing and sized and not leakage,
         "case_count": len(cases),
         "pair_count": len(pairs),
         "categories": sorted(categories),
         "missing_categories": missing,
+        "leakage_errors": leakage,
         "splits": sorted({str(case.get("split")) for case in cases}),
     }

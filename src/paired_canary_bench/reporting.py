@@ -6,7 +6,11 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from paired_canary_bench.diagnostics import format_failure_diagnostics
+from paired_canary_bench.diagnostics import (
+    format_cross_model_regressions,
+    format_failure_diagnostics,
+)
+from paired_canary_bench.order_bias import format_order_bias
 
 FLIP_CLASSES: tuple[str, ...] = (
     "helped_catch_defect",
@@ -114,6 +118,16 @@ def _render_profile_blocks(profiles: Sequence[Any]) -> list[str]:
     return lines
 
 
+def _append_skill_matrix(lines: list[str], report: Mapping[str, Any]) -> None:
+    skill_matrix = report.get("skill_matrix")
+    if not isinstance(skill_matrix, list):
+        return
+    for item in skill_matrix:
+        if isinstance(item, Mapping):
+            lift = format_skill_lift_delta(_metrics_of(item.get("skill_lift")))
+            lines.append(f"  skill={item.get('skill_id')}  skill_lift_delta={lift}")
+
+
 def _render_live_blocks(report: Mapping[str, Any]) -> list[str]:
     lines: list[str] = []
     comparison = report.get("skill_lift")
@@ -124,11 +138,38 @@ def _render_live_blocks(report: Mapping[str, Any]) -> list[str]:
             assisted_title="Skill-Assisted",
             comparison=comparison,
         )
+        _append_skill_matrix(lines, report)
         return lines
     metrics = report.get("metrics")
     if isinstance(metrics, Mapping):
         lines.extend(format_scoreboard("Scoreboard", metrics))
+    _append_skill_matrix(lines, report)
     return lines
+
+
+def _append_order_bias(lines: list[str], report: Mapping[str, Any]) -> None:
+    order_bias = report.get("order_bias")
+    if isinstance(order_bias, Mapping):
+        if lines and lines[-1] != "":
+            lines.append("")
+        lines.extend(format_order_bias(order_bias))
+        return
+    profiles = report.get("profiles")
+    if not isinstance(profiles, list):
+        return
+    blocks: list[str] = []
+    for profile in profiles:
+        if not isinstance(profile, Mapping):
+            continue
+        nested = profile.get("order_bias")
+        if isinstance(nested, Mapping):
+            blocks.append(f"{profile.get('profile_id')}")
+            blocks.extend(format_order_bias(nested)[1:])
+    if blocks:
+        if lines and lines[-1] != "":
+            lines.append("")
+        lines.append("Order Bias")
+        lines.extend(blocks)
 
 
 def render_text_report(report: Mapping[str, Any], *, show_failures: bool = False) -> str:
@@ -139,6 +180,11 @@ def render_text_report(report: Mapping[str, Any], *, show_failures: bool = False
         lines.extend(_render_profile_blocks(profiles))
     else:
         lines.extend(_render_live_blocks(report))
+    _append_order_bias(lines, report)
+    if report.get("compare_skill") or report.get("mode") == "live_matrix":
+        if lines and lines[-1] != "":
+            lines.append("")
+        lines.extend(format_cross_model_regressions(report))
     if show_failures:
         if lines and lines[-1] != "":
             lines.append("")
@@ -201,6 +247,7 @@ def render_markdown_report(report: Mapping[str, Any]) -> str:
 __all__ = [
     "FLIP_CLASSES",
     "TRANSPORT_LIFT_NA",
+    "format_cross_model_regressions",
     "format_failure_diagnostics",
     "format_scoreboard",
     "format_skill_lift",

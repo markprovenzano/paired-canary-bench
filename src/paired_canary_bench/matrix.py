@@ -6,6 +6,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from paired_canary_bench.diagnostics import format_cross_model_regressions
+from paired_canary_bench.order_bias import format_order_bias
 from paired_canary_bench.reporting import (
     format_failure_diagnostics,
     format_scoreboard,
@@ -123,6 +125,11 @@ def _model_row(live: Mapping[str, Any]) -> dict[str, Any]:
         row["skill_lift"] = live.get("skill_lift")
         row["skill_runs"] = live.get("skill_runs")
         row["skill_category_summary"] = summarize_categories(live.get("skill_runs"))
+        row["skill_id"] = live.get("skill_id")
+        if live.get("skill_matrix"):
+            row["skill_matrix"] = live.get("skill_matrix")
+    if live.get("order_bias"):
+        row["order_bias"] = live.get("order_bias")
     return row
 
 
@@ -159,6 +166,9 @@ def run_live_matrix(
         "endpoint": endpoint,
         "split": str(kwargs.get("split") or "all"),
         "compare_skill": bool(kwargs.get("compare_skill")),
+        "check_order_bias": bool(kwargs.get("check_order_bias")),
+        "skill_id": kwargs.get("skill_id"),
+        "skill_ids": kwargs.get("skill_ids"),
         "case_count": case_count,
         "models": rows,
     }
@@ -176,8 +186,11 @@ def as_matrix_report(report: Mapping[str, Any]) -> dict[str, Any]:
         "endpoint": report.get("endpoint"),
         "split": report.get("split"),
         "compare_skill": report.get("compare_skill"),
+        "check_order_bias": report.get("check_order_bias"),
+        "skill_id": report.get("skill_id"),
         "case_count": report.get("case_count"),
         "models": [_model_row(report)],
+        "order_bias": report.get("order_bias"),
     }
 
 
@@ -204,6 +217,15 @@ def render_matrix_text(report: Mapping[str, Any], *, show_failures: bool = False
         else:
             lines.extend(format_scoreboard(model, _map(row.get("metrics"))))
         lines.append(f"  categories: {_category_cell(_map(row.get('category_summary')))}")
+        order_bias = row.get("order_bias")
+        if isinstance(order_bias, Mapping):
+            lines.extend(format_order_bias(order_bias))
+        skill_matrix = row.get("skill_matrix")
+        if isinstance(skill_matrix, list):
+            for item in skill_matrix:
+                if isinstance(item, Mapping):
+                    lift = format_skill_lift_delta(_map(item.get("skill_lift")))
+                    lines.append(f"  skill={item.get('skill_id')}  skill_lift_delta={lift}")
         lines.append("")
         nested = {
             "runs": row.get("runs"),
@@ -212,7 +234,9 @@ def render_matrix_text(report: Mapping[str, Any], *, show_failures: bool = False
         }
         for entry in format_failure_diagnostics(nested)[1:]:
             failures.append(redact_text(f"  model={model} {entry.strip()}"))
+    lines.extend(format_cross_model_regressions(matrix))
     if show_failures:
+        lines.append("")
         lines.append("Failure Diagnostics")
         lines.extend(failures or ["  none (all cases passed)"])
     return redact_text("\n".join(lines).rstrip() + "\n")

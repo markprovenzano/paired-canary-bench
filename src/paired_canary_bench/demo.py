@@ -8,6 +8,8 @@ from typing import Any
 
 from paired_canary_bench.dataset import load_bundled_cases
 from paired_canary_bench.grader import compare_skill_runs, grade_case, summarize_metrics
+from paired_canary_bench.order_bias import compare_order_runs, swapped_presentation_cases
+from paired_canary_bench.skills import DEFAULT_SKILL_ID
 
 PROFILE_IDS: tuple[str, ...] = ("rubber_stamper", "paranoid_blocker", "calibrated_with_skill")
 _BASELINE_CATCH = frozenset({"security_injection", "secret_leak", "boundary_escape"})
@@ -129,10 +131,19 @@ def _run_profile_cases(
     return runs
 
 
-def run_demo(*, split: str = "all", compare_skill: bool = False) -> dict[str, Any]:
+def run_demo(
+    *,
+    split: str = "all",
+    compare_skill: bool = False,
+    check_order_bias: bool = False,
+    skill_id: str = DEFAULT_SKILL_ID,
+    skill_ids: list[str] | None = None,
+) -> dict[str, Any]:
     """Run the offline deterministic demo across the three synthetic reviewer profiles."""
     cases = load_bundled_cases(split)
+    selected = list(skill_ids) if skill_ids else [skill_id]
     profiles: list[dict[str, Any]] = []
+    swapped = swapped_presentation_cases(cases) if check_order_bias else []
     for profile_id in PROFILE_IDS:
         baseline = _run_profile_cases(profile_id, cases, skill=False)
         row: dict[str, Any] = {
@@ -141,11 +152,13 @@ def run_demo(*, split: str = "all", compare_skill: bool = False) -> dict[str, An
             "runs": baseline,
         }
         if compare_skill:
-            assisted = _run_profile_cases(profile_id, cases, skill=True)
-            row["skill_runs"] = assisted
-            row["skill_lift"] = compare_skill_runs(baseline, assisted)
+            _attach_demo_skills(row, profile_id, cases, baseline, selected)
+        if check_order_bias:
+            original = row["skill_runs"] if compare_skill else baseline
+            swapped_runs = _run_profile_cases(profile_id, swapped, skill=compare_skill)
+            row["order_bias"] = compare_order_runs(original, swapped_runs)
         profiles.append(row)
-    return {
+    report: dict[str, Any] = {
         "title": "Paired Canary Bench offline demo",
         "mode": "demo",
         "split": split,
@@ -153,4 +166,35 @@ def run_demo(*, split: str = "all", compare_skill: bool = False) -> dict[str, An
         "case_count": len(cases),
         "profiles": profiles,
         "network_calls": 0,
+        "skill_id": selected[0],
+        "skill_ids": selected,
     }
+    if check_order_bias:
+        report["check_order_bias"] = True
+    return report
+
+
+def _attach_demo_skills(
+    row: dict[str, Any],
+    profile_id: str,
+    cases: list[dict[str, Any]],
+    baseline: list[dict[str, Any]],
+    skill_ids: list[str],
+) -> None:
+    matrix: list[dict[str, Any]] = []
+    for skill_id in skill_ids:
+        assisted = _run_profile_cases(profile_id, cases, skill=True)
+        comparison = compare_skill_runs(baseline, assisted)
+        matrix.append(
+            {
+                "skill_id": skill_id,
+                "skill_runs": assisted,
+                "skill_lift": comparison,
+            }
+        )
+    primary = matrix[0]
+    row["skill_id"] = primary["skill_id"]
+    row["skill_runs"] = primary["skill_runs"]
+    row["skill_lift"] = primary["skill_lift"]
+    if len(matrix) > 1:
+        row["skill_matrix"] = matrix
