@@ -22,7 +22,12 @@ from paired_canary_bench.dossier import (
     render_dossier_markdown,
     sanitize_text,
 )
-from paired_canary_bench.grader import classify_pair_flip, compare_skill_runs, grade_case
+from paired_canary_bench.grader import (
+    classify_pair_flip,
+    compare_skill_runs,
+    grade_case,
+    render_text_report,
+)
 from paired_canary_bench.jsonschema_lite import load_json
 from paired_canary_bench.order_bias import compare_order_runs, swapped_presentation_cases
 from paired_canary_bench.paths import mirror_parity_errors
@@ -367,6 +372,44 @@ class DossierExportTests(unittest.TestCase):
         )
         self.assertEqual(assisted, "skill_assisted_reviewer")
 
+    def test_eligibility_holds_when_skill_metrics_have_transport_errors(self) -> None:
+        held = recommend_eligibility_tier(
+            {
+                "defect_catch_rate": 0.4,
+                "false_positive_rate": 0.4,
+                "rubber_stamp_rate": 0.6,
+                "verdict_compliance_rate": 1.0,
+                "transport_error_count": 0,
+            },
+            skill_metrics={
+                "defect_catch_rate": 1.0,
+                "false_positive_rate": 0.0,
+                "rubber_stamp_rate": 0.0,
+                "verdict_compliance_rate": 1.0,
+                "transport_error_count": 3,
+            },
+        )
+        self.assertEqual(held, "hold_for_transport_recovery")
+
+    def test_eligibility_rejects_skill_assisted_when_compliance_is_low(self) -> None:
+        tier = recommend_eligibility_tier(
+            {
+                "defect_catch_rate": 0.4,
+                "false_positive_rate": 0.4,
+                "rubber_stamp_rate": 0.6,
+                "verdict_compliance_rate": 1.0,
+                "transport_error_count": 0,
+            },
+            skill_metrics={
+                "defect_catch_rate": 1.0,
+                "false_positive_rate": 0.0,
+                "rubber_stamp_rate": 0.0,
+                "verdict_compliance_rate": 0.5,
+                "transport_error_count": 0,
+            },
+        )
+        self.assertNotEqual(tier, "skill_assisted_reviewer")
+
     def test_dossier_omits_environment_values_from_report_text(self) -> None:
         os.environ["PAIRED_CANARY_TEST_TOKEN"] = "super-secret-token-value"
         try:
@@ -470,6 +513,48 @@ class SecondSkillTests(unittest.TestCase):
         payload = json.loads(stdout.getvalue())
         self.assertEqual(code, 0)
         self.assertEqual(payload["skill_id"], SECOND_SKILL_ID)
+
+    def test_single_model_text_report_lists_skill_matrix_ids(self) -> None:
+        comparison = {
+            "baseline": {
+                "defect_catch_rate": 0.5,
+                "false_positive_rate": 0.0,
+                "rubber_stamp_rate": 0.5,
+                "verdict_compliance_rate": 1.0,
+                "transport_error_count": 0,
+                "transport_error_rate": 0.0,
+                "median_latency_ms": 4,
+                "average_output_tokens": 8,
+            },
+            "skill_assisted": {
+                "defect_catch_rate": 1.0,
+                "false_positive_rate": 0.0,
+                "rubber_stamp_rate": 0.0,
+                "verdict_compliance_rate": 1.0,
+                "transport_error_count": 0,
+                "transport_error_rate": 0.0,
+                "median_latency_ms": 5,
+                "average_output_tokens": 9,
+            },
+            "comparison_valid": True,
+            "skill_lift_delta": 0.5,
+            "flip_counts": {},
+        }
+        text = render_text_report(
+            {
+                "title": "Paired Canary Bench live run",
+                "mode": "live",
+                "compare_skill": True,
+                "skill_lift": comparison,
+                "skill_matrix": [
+                    {"skill_id": DEFAULT_SKILL_ID, "skill_lift": comparison},
+                    {"skill_id": SECOND_SKILL_ID, "skill_lift": comparison},
+                ],
+            }
+        )
+        self.assertIn(f"skill={DEFAULT_SKILL_ID}", text)
+        self.assertIn(f"skill={SECOND_SKILL_ID}", text)
+        self.assertIn("skill_lift_delta=+50.00%", text)
 
     def test_unknown_skill_returns_two(self) -> None:
         stderr = io.StringIO()

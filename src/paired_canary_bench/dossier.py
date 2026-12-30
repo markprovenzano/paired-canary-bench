@@ -84,31 +84,40 @@ def balanced_score(metrics: Mapping[str, Any]) -> float:
     return round((recall + specificity) / 2.0, 4)
 
 
+def _transport_errors(metrics: Mapping[str, Any] | None) -> int:
+    if metrics is None:
+        return 0
+    return int(metrics.get("transport_error_count") or 0)
+
+
+def _meets_primary(metrics: Mapping[str, Any]) -> bool:
+    recall = _rate(metrics, "defect_catch_rate")
+    specificity = 1.0 - _rate(metrics, "false_positive_rate")
+    rubber = _rate(metrics, "rubber_stamp_rate")
+    compliance = _rate(metrics, "verdict_compliance_rate")
+    return (
+        recall >= _PRIMARY_RECALL
+        and specificity >= _PRIMARY_SPECIFICITY
+        and rubber <= _PRIMARY_RUBBER_STAMP
+        and compliance >= _PRIMARY_COMPLIANCE
+    )
+
+
 def recommend_eligibility_tier(
     metrics: Mapping[str, Any],
     *,
     skill_metrics: Mapping[str, Any] | None = None,
 ) -> str:
     """Recommend a reviewer eligibility tier from recall, specificity, and honesty."""
-    if int(metrics.get("transport_error_count") or 0) > 0:
+    if _transport_errors(metrics) > 0 or _transport_errors(skill_metrics) > 0:
         return "hold_for_transport_recovery"
+    if _meets_primary(metrics):
+        return "primary_reviewer"
+    if skill_metrics is not None and _meets_primary(skill_metrics):
+        return "skill_assisted_reviewer"
     recall = _rate(metrics, "defect_catch_rate")
     specificity = 1.0 - _rate(metrics, "false_positive_rate")
-    rubber = _rate(metrics, "rubber_stamp_rate")
     compliance = _rate(metrics, "verdict_compliance_rate")
-    primary = (
-        recall >= _PRIMARY_RECALL
-        and specificity >= _PRIMARY_SPECIFICITY
-        and rubber <= _PRIMARY_RUBBER_STAMP
-        and compliance >= _PRIMARY_COMPLIANCE
-    )
-    if primary:
-        return "primary_reviewer"
-    if skill_metrics is not None:
-        skill_recall = _rate(skill_metrics, "defect_catch_rate")
-        skill_spec = 1.0 - _rate(skill_metrics, "false_positive_rate")
-        if skill_recall >= _PRIMARY_RECALL and skill_spec >= _PRIMARY_SPECIFICITY:
-            return "skill_assisted_reviewer"
     supervised = (
         recall >= _SUPERVISED_RECALL
         and specificity >= _SUPERVISED_SPECIFICITY

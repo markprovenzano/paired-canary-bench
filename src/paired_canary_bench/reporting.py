@@ -118,6 +118,16 @@ def _render_profile_blocks(profiles: Sequence[Any]) -> list[str]:
     return lines
 
 
+def _append_skill_matrix(lines: list[str], report: Mapping[str, Any]) -> None:
+    skill_matrix = report.get("skill_matrix")
+    if not isinstance(skill_matrix, list):
+        return
+    for item in skill_matrix:
+        if isinstance(item, Mapping):
+            lift = format_skill_lift_delta(_metrics_of(item.get("skill_lift")))
+            lines.append(f"  skill={item.get('skill_id')}  skill_lift_delta={lift}")
+
+
 def _render_live_blocks(report: Mapping[str, Any]) -> list[str]:
     lines: list[str] = []
     comparison = report.get("skill_lift")
@@ -128,10 +138,12 @@ def _render_live_blocks(report: Mapping[str, Any]) -> list[str]:
             assisted_title="Skill-Assisted",
             comparison=comparison,
         )
+        _append_skill_matrix(lines, report)
         return lines
     metrics = report.get("metrics")
     if isinstance(metrics, Mapping):
         lines.extend(format_scoreboard("Scoreboard", metrics))
+    _append_skill_matrix(lines, report)
     return lines
 
 
